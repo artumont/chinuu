@@ -42,7 +42,7 @@ pub enum ChinuuFileIoError {
 }
 
 impl ChinuuFileIoError {
-    /// Convert a VaultError to a string.
+    /// Convert a ChinuuFileIoError to a string.
     pub fn to_str(&self) -> &'static str {
         match self {
             ChinuuFileIoError::Io { .. } => "io",
