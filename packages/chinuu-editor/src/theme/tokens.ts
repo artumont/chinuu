@@ -3,8 +3,8 @@
  *
  * Tokens are published as CSS custom properties (`--chinuu-*`) on the editor
  * root rather than being interpolated into the CM6 spec. That is the whole
- * trick: `documentTheme` and `syntaxHighlightingStyle` in `styles.ts` are
- * *constants* that read `var(--chinuu-*)`, so switching theme swaps one small
+ * trick: `documentTheme` and `syntaxHighlightingStyle` are *constants* that
+ * read `var(--chinuu-*)`, so switching theme swaps one small
  * variable block instead of rebuilding the highlight style and every generated
  * class name.
  *
@@ -53,8 +53,8 @@ export interface ThemeTokens {
   readonly codeFunction: string;
   readonly codeType: string;
   /**
-   * Context menu surface. The menu renders outside the editor's DOM subtree, so
-   * these are bridged onto the menu element at open time.
+   * Context menu surface. The menu is appended to the editor root, so it
+   * inherits these variables along with the rest of the theme.
    */
   readonly menuBackground: string;
   readonly menuBorder: string;

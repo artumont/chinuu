@@ -5,8 +5,9 @@
  * needed to embed the editor, theme it, or author a feature is re-exported here.
  */
 
-export { initEditor } from "./editor.ts";
-export type { EditorHandle, EditorOptions } from "./editor.ts";
+export { initEditor } from "./editor/initEditor.ts";
+export type { EditorHandle } from "./editor/initEditor.ts";
+export type { EditorOptions } from "./editor/options.ts";
 
 export { builtinFeatures, defaultFeatures } from "./features/index.ts";
 export { imageResolver, type ImageResolver } from "./features/images.ts";
@@ -31,7 +32,7 @@ export type { EditorFeature } from "./features/types.ts";
 // Feature authors need these: a rule plus the decoration helpers to build one.
 export { hidden, lineClass, markClass } from "./livePreview/decorations.ts";
 export type { DecorationRule, RuleContext } from "./livePreview/types.ts";
-export { CLASS, HEADING_CLASSES } from "./classes.ts";
+export { CLASS, HEADING_CLASSES } from "./core/classes.ts";
 
 // Menu pieces, for adding your own items alongside the built-in format ones.
 export { contextMenu } from "./menu/contextMenu.ts";

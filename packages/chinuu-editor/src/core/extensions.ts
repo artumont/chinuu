@@ -27,8 +27,8 @@ import {
   rectangularSelection,
 } from "@codemirror/view";
 import type { MarkdownExtension } from "@lezer/markdown";
-import type { CodeLanguages } from "./features/types.ts";
-import { syntaxHighlightingStyle } from "./theme/index.ts";
+import type { CodeLanguages } from "../features/types.ts";
+import { syntaxHighlightingStyle } from "../theme/highlighting.ts";
 
 export interface MarkdownSupportConfig {
   readonly extensions: readonly MarkdownExtension[];

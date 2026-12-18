@@ -1,4 +1,4 @@
-import type { ChinuuTheme } from "../../tokens.ts";
+import { defaultFonts, type ChinuuTheme } from "../../tokens.ts";
 
 /**
  * Tokyo Night **Light**.
@@ -25,11 +25,7 @@ import type { ChinuuTheme } from "../../tokens.ts";
 export const tokyoNightLight: ChinuuTheme = {
   name: "Tokyo Night Light",
   dark: false,
-  // Same stacks as the dark variants: only the colours differ.
-  fontBody:
-    "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif",
-  fontMono:
-    "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+  ...defaultFonts,
   background: "#e6e7ed", // editor.background
   foreground: "#343b59", // editor.foreground
   caret: "#363c4d", // editorCursor.foreground

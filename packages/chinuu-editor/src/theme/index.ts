@@ -1,13 +1,4 @@
-export {
-  FONT_MONO,
-  FONT_SANS,
-  TOKEN_NAMES,
-  defaultFonts,
-  variableName,
-  type ChinuuTheme,
-  type ThemeTokens,
-} from "./tokens.ts";
-export { documentTheme, syntaxHighlightingStyle } from "./styles.ts";
+export { TOKEN_NAMES, type ChinuuTheme, type ThemeTokens } from "./tokens.ts";
 export { themeVariables } from "./variables.ts";
 export {
   builtinThemes,

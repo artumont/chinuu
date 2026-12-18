@@ -1,7 +1,7 @@
 /**
  * Every `cm-md-*` class the live-preview rules apply, in one place.
  *
- * The rules add these as decorations and `theme/styles.ts` styles them, so the
+ * The rules add these as decorations and `theme/documentTheme.ts` styles them, so the
  * two sides have to agree on the exact strings. Declaring them once turns a
  * typo into a compile error instead of a silently unstyled element.
  */

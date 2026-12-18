@@ -1,6 +1,6 @@
 import { cursorLineDown, cursorLineUp } from "@codemirror/commands";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { getCM } from "@replit/codemirror-vim";
+import { vimStateOf } from "../core/vim.ts";
 import type { EditorFeature } from "./types.ts";
 
 /**
@@ -31,8 +31,7 @@ const insertArrowKeys = ViewPlugin.fromClass(
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
 
-      const vimState = getCM(this.view)?.state?.vim as
-        { insertMode?: boolean } | undefined;
+      const vimState = vimStateOf(this.view);
       if (!vimState?.insertMode) return;
 
       event.preventDefault();

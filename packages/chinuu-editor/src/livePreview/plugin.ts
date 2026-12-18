@@ -1,14 +1,13 @@
+import { StateField, type Transaction } from "@codemirror/state";
 import {
   EditorView,
   ViewPlugin,
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { Transaction } from "@codemirror/state";
+import { vimInsertMode } from "../core/viewMode/vimInsert.ts";
 import { buildDecorations, indexRules, treeChanged } from "./rules.ts";
-import { StateField } from "@codemirror/state";
 import type { DecorationRule } from "./types.ts";
-import { vimInsertMode } from "../viewMode.ts";
 
 /**
  * Inline decoration source.

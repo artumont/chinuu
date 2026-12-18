@@ -1,4 +1,4 @@
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import { markClass } from "../livePreview/decorations.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
 import type { EditorFeature } from "./types.ts";

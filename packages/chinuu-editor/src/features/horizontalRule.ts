@@ -1,5 +1,5 @@
 import { Decoration, WidgetType } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
 import type { EditorFeature } from "./types.ts";
 
@@ -9,7 +9,7 @@ import type { EditorFeature } from "./types.ts";
  * A zero-height inline-block carrying a top border. A literal `<hr>` would be
  * invalid nesting inside a `contenteditable` line, and a row of dashes is
  * exactly what this exists to replace. `vertical-align: middle` in
- * `theme/styles.ts` puts the border through the middle of the line box.
+ * `theme/documentTheme.ts` puts the border through the middle of the line box.
  */
 class HorizontalRuleWidget extends WidgetType {
   /** Every rule is identical, so CM6 can reuse a single DOM node for all of them. */

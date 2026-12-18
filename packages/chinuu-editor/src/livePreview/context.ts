@@ -1,7 +1,7 @@
 import type { EditorState, Range } from "@codemirror/state";
 import type { Decoration } from "@codemirror/view";
 import type { SyntaxNodeRef } from "@lezer/common";
-import { revealsSource } from "../viewMode.ts";
+import { revealsSource } from "../core/viewMode/viewMode.ts";
 import { lineClass } from "./decorations.ts";
 import type { NodeSpan, RuleContext } from "./types.ts";
 

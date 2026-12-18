@@ -1,6 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import type { MarkdownExtension } from "@lezer/markdown";
-import type { MarkdownSupportConfig } from "../extensions.ts";
+import type { MarkdownSupportConfig } from "../core/extensions.ts";
 import { isBlockRule } from "../livePreview/rules.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
 import type { MenuSection } from "../menu/types.ts";
@@ -9,7 +9,6 @@ import { codeBlocksFeature } from "./codeBlocks.ts";
 import { formatFeature } from "./format/index.ts";
 import { horizontalRuleFeature } from "./horizontalRule.ts";
 import { imagesFeature } from "./images.ts";
-import { wikiLinksFeature } from "./wikiLinks.ts";
 import { inlineCodeFeature } from "./inlineCode.ts";
 import { insertArrowFeature } from "./insertArrows.ts";
 import { linksFeature } from "./links.ts";
@@ -18,6 +17,7 @@ import { mathFeature } from "./math/index.ts";
 import { tablesFeature } from "./tables.ts";
 import { taskListsFeature } from "./taskLists.ts";
 import type { EditorFeature } from "./types.ts";
+import { wikiLinksFeature } from "./wikiLinks.ts";
 
 /**
  * The built-in features, addressable by id.
@@ -46,9 +46,8 @@ export const defaultFeatures: readonly EditorFeature[] =
   Object.values(builtinFeatures);
 
 /** Every decoration rule the feature set asks for. */
-export const rulesFor = (
-  features: readonly EditorFeature[],
-): DecorationRule[] => features.flatMap((feature) => feature.rules ?? []);
+const rulesFor = (features: readonly EditorFeature[]): DecorationRule[] =>
+  features.flatMap((feature) => feature.rules ?? []);
 
 /** Rules the view plugin hosts: marks, line classes, single-line replacements. */
 export const inlineRulesFor = (
