@@ -1,8 +1,8 @@
-import { syntaxTree } from "@codemirror/language";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import { hidden, markClass } from "../livePreview/decorations.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
+import { nodeAtPos } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
 
 /** GFM allows `[x]` or `[X]`, with or without the space. */
@@ -105,35 +105,17 @@ const taskDoneRule: DecorationRule = {
   },
 };
 
-/**
- * Finds the task marker covering `pos` and flips it.
- *
- * The scan is over the whole tree rather than `resolveInner`, because a replaced
- * range has no DOM inside it and `posAtDOM` can report either edge of the
- * widget. Checking containment handles both.
- */
+/** Finds the task marker covering `pos` and flips it. */
 const toggleTaskAt = (view: EditorView, pos: number): boolean => {
-  const found: { from: number; to: number; checked: boolean }[] = [];
+  const marker = nodeAtPos(view.state, "TaskMarker", pos);
+  if (!marker) return false;
 
-  syntaxTree(view.state).iterate({
-    enter(node) {
-      if (node.name !== "TaskMarker") return;
-      if (pos < node.from || pos > node.to) return;
-      found.push({
-        from: node.from,
-        to: node.to,
-        checked: CHECKED.test(view.state.sliceDoc(node.from, node.to)),
-      });
-    },
-  });
-
-  if (found.length === 0) return false;
-  const [target] = found;
+  const checked = CHECKED.test(view.state.sliceDoc(marker.from, marker.to));
   view.dispatch({
     changes: {
-      from: target.from,
-      to: target.to,
-      insert: target.checked ? "[ ]" : "[x]",
+      from: marker.from,
+      to: marker.to,
+      insert: checked ? "[ ]" : "[x]",
     },
   });
   return true;

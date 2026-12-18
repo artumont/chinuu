@@ -1,14 +1,13 @@
-import { Facet } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
 import type {
   InlineContext,
   InlineParser,
   MarkdownConfig,
 } from "@lezer/markdown";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import { markClass } from "../livePreview/decorations.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
-import { isSafeResolvedHref } from "./media.ts";
+import { anchorElement, optionalFacet } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
 
 const WIKI_LINK = "WikiLink";
@@ -77,28 +76,18 @@ const wikiLinkParserExtension: MarkdownConfig = {
  */
 export type WikiLinkResolver = (target: string) => string;
 
-export const wikiLinkResolver = Facet.define<
-  WikiLinkResolver,
-  WikiLinkResolver | null
->({
-  combine: (values) => values[0] ?? null,
-});
+export const wikiLinkResolver = optionalFacet<WikiLinkResolver>();
 
 /**
  * Called when a wiki link is pressed, in place of navigating.
  *
- * A plain `<a href>` makes the webview navigate, and under Tauri that replaces the
- * running application. A host that opens notes itself passes this and the editor
- * cancels the press, so the app decides what `[[another-note]]` opens.
+ * A plain `<a href>` makes the webview navigate, and under Tauri that replaces
+ * the running application. A host that opens notes itself passes this and the
+ * editor cancels the press, so the app decides what `[[another-note]]` opens.
  */
 export type WikiLinkOpener = (target: string) => void;
 
-export const wikiLinkOpener = Facet.define<
-  WikiLinkOpener,
-  WikiLinkOpener | null
->({
-  combine: (values) => values[0] ?? null,
-});
+export const wikiLinkOpener = optionalFacet<WikiLinkOpener>();
 
 /** Splits `target|alias` out of the node's source text. */
 const wikiLinkParts = (
@@ -133,37 +122,22 @@ class WikiLinkWidget extends WidgetType {
    * first place with the view in hand.
    */
   toDOM(view: EditorView): HTMLElement {
-    const anchor = document.createElement("a");
-    anchor.className = CLASS.wikiLink;
-    anchor.textContent = this.label;
-
     const resolve = view.state.facet(wikiLinkResolver);
     const href = resolve ? resolve(this.target) : null;
-    if (href && isSafeResolvedHref(href)) {
-      anchor.href = href;
-      anchor.rel = "noopener noreferrer";
-    }
-
     const open = view.state.facet(wikiLinkOpener);
-    if (open) {
-      const activate = (event: MouseEvent): void => {
-        event.preventDefault();
-        open(this.target);
-      };
-      anchor.addEventListener("click", activate);
-      // Middle-click and ctrl-click dispatch `auxclick`, and would otherwise
-      // start a navigation CM6 never sees.
-      anchor.addEventListener("auxclick", activate);
-    }
 
-    // An anchor without an `href` is neither focusable nor announced as a link,
-    // so an app-owned one states both for itself.
-    if (open && !anchor.hasAttribute("href")) {
-      anchor.tabIndex = 0;
-      anchor.setAttribute("role", "link");
-    }
-
-    return anchor;
+    return anchorElement({
+      className: CLASS.wikiLink,
+      label: this.label,
+      href,
+      activate: open
+        ? (event) => {
+            event.preventDefault();
+            open(this.target);
+          }
+        : undefined,
+      focusable: Boolean(open),
+    });
   }
 }
 

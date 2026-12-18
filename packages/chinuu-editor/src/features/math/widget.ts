@@ -4,7 +4,7 @@ import { render } from "katex";
 // imports (Vite does); `vite/client` types in `tsconfig.json` cover the import.
 import "katex/dist/katex.min.css";
 import { WidgetType } from "@codemirror/view";
-import { CLASS } from "../../classes.ts";
+import { CLASS } from "../../core/classes.ts";
 
 /**
  * Renders TeX with KaTeX.

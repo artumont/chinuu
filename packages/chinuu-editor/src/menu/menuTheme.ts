@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import { v } from "../theme/tokens.ts";
 
 /**
@@ -113,24 +113,4 @@ export const menuTheme = EditorView.baseTheme({
     fontFamily: v("fontMono"),
     fontSize: "0.85em",
   },
-
-  // Task list checkboxes. `accentColor` is what actually tints a checkbox, and
-  // reusing the link colour keeps one less token to theme.
-  [`.${CLASS.taskCheckbox}`]: {
-    width: "1em",
-    height: "1em",
-    marginRight: "0.4em",
-    verticalAlign: "-0.12em",
-    accentColor: v("link"),
-    cursor: "pointer",
-  },
-  [`.${CLASS.taskDone}`]: {
-    color: v("mark"),
-    textDecoration: "line-through",
-  },
-
-  // Reading mode. The caret and the active-line band are editing affordances;
-  // text selection stays visible so the content can still be copied.
-  "&.cm-md-reading .cm-cursorLayer": { display: "none" },
-  "&.cm-md-reading .cm-activeLine": { backgroundColor: "transparent" },
 });

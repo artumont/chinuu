@@ -1,37 +1,6 @@
-import {
-  EditorState,
-  StateEffect,
-  StateField,
-  Facet,
-  type Extension,
-} from "@codemirror/state";
-import { EditorView, ViewPlugin } from "@codemirror/view";
-import { getCM } from "@replit/codemirror-vim";
-import { CLASS } from "./classes.ts";
-
-/**
- * How the document is presented.
- *
- * - `live` the default. Markdown renders in place, and constructs reveal their
- *   source when the caret is inside them.
- * - `reading` fully rendered and read-only. Nothing ever reveals, because there
- *   is no editing to do.
- */
-export type ViewMode = "live" | "reading";
-
-export const viewMode = Facet.define<ViewMode, ViewMode>({
-  combine: (values) => values[0] ?? "live",
-});
-
-/**
- * Whether constructs should reveal their markdown source.
- *
- * False in reading mode: a renderer that showed `**` as soon as you clicked a
- * bold word would not be a reading view. Every reveal rule consults this through
- * `RuleContext.reveals`, so no rule needs to know about modes.
- */
-export const revealsSource = (state: EditorState): boolean =>
-  state.facet(viewMode) !== "reading";
+import { StateEffect, StateField, type Extension } from "@codemirror/state";
+import { type EditorView, ViewPlugin } from "@codemirror/view";
+import { vimStateOf } from "../vim.ts";
 
 /** Internal: only the mirroring plugin below dispatches this. */
 const setVimInsert = StateEffect.define<boolean>();
@@ -56,8 +25,7 @@ export const vimInsertMode = StateField.define<boolean>({
  * update is in progress without paying for it in the common case.
  */
 const syncInsertMode = (view: EditorView): void => {
-  const vimState = getCM(view)?.state?.vim as
-    { insertMode?: boolean } | undefined;
+  const vimState = vimStateOf(view);
   // No vim means no modal editing, so the editor is always entering text.
   const insert = vimState ? Boolean(vimState.insertMode) : true;
   if (insert === view.state.field(vimInsertMode, false)) return;
@@ -127,8 +95,7 @@ export const vimModeTracking: Extension = [vimInsertMode, mirrorVimMode];
  * the document as text*, and when already in insert mode there is nothing to do.
  */
 export const enterInsertMode = (view: EditorView): void => {
-  const vimState = getCM(view)?.state?.vim as
-    { insertMode?: boolean } | undefined;
+  const vimState = vimStateOf(view);
   if (!vimState || vimState.insertMode) return;
 
   view.contentDOM.dispatchEvent(
@@ -144,44 +111,4 @@ export const enterInsertMode = (view: EditorView): void => {
   // straight after this, and `reveals` reads the field a lagging field meant the
   // caret moved into a construct without it revealing.
   syncInsertMode(view);
-};
-
-/**
- * Toggles the reading-mode class on an editor root.
- *
- * Called explicitly by the editor rather than from a `ViewPlugin`, because a
- * plugin's constructor runs during `new EditorView(...)` and the class was
- * silently never applied from there. The theme needs it to drop the caret and the
- * active-line band, which are editing affordances a reading view should not show.
- */
-export const applyModeClass = (view: EditorView, mode: ViewMode): void => {
-  view.dom.classList.toggle(CLASS.readingMode, mode === "reading");
-};
-
-/**
- * Refuses every transaction that would alter the document.
- *
- * `EditorState.readOnly` is a facet that *commands* consult: `insertNewline` and its
- * neighbours return false, and `editable: false` takes the content DOM out of
- * contenteditable. Neither stops an extension calling `view.dispatch({changes})`
- * itself. Measured in reading mode before this existed: a bare dispatch changed the
- * document, 629 → 630 characters, and both the task checkbox and the table library
- * used exactly that route.
- *
- * A transaction filter is the only place that sees every transaction whoever sent
- * it. Selection-only transactions pass, so reading still allows navigating.
- */
-const noDocumentChanges = EditorState.transactionFilter.of((transaction) =>
-  transaction.docChanged ? [] : transaction,
-);
-
-export const viewModeExtensions = (mode: ViewMode): Extension => {
-  const editable = mode !== "reading";
-  return [
-    viewMode.of(mode),
-    EditorState.readOnly.of(!editable),
-    EditorView.editable.of(editable),
-    // Reading mode only. Live mode has to keep dispatching freely.
-    ...(editable ? [] : [noDocumentChanges]),
-  ];
 };

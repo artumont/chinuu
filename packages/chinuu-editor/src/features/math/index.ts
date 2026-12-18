@@ -1,5 +1,5 @@
 import { Decoration } from "@codemirror/view";
-import { CLASS } from "../../classes.ts";
+import { CLASS } from "../../core/classes.ts";
 import { markClass } from "../../livePreview/decorations.ts";
 import { clickToEdit } from "../../livePreview/clickToEdit.ts";
 import type { DecorationRule, RuleContext } from "../../livePreview/types.ts";

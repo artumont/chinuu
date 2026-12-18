@@ -1,14 +1,10 @@
-import { Facet } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
+import { mediaParts } from "./shared/media.ts";
+import { isFileDestination, isWebDestination } from "./shared/urlSafety.ts";
+import { anchorElement, optionalFacet } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
-import {
-  hasControlChars,
-  isSafeResolvedHref,
-  mediaParts,
-  schemeOf,
-} from "./media.ts";
 
 /**
  * Links, rendered as real `<a>` elements.
@@ -20,7 +16,7 @@ import {
  *
  * This rule owns the whole `Link` node, so `markers` no longer hides `LinkMark`
  * and `URL` two replaces over the same range would overlap each other. Reading
- * the node is shared with `images` through `media.ts`.
+ * the node is shared with `images` through `shared/media.ts`.
  *
  * A destination is one of two things. A **web** destination carries a scheme the
  * browser opens on its own, and is left entirely to the browser as before. A
@@ -29,23 +25,6 @@ import {
  * `fileLinkOpener` (what a press does). With neither, a file destination keeps
  * rendering as source text.
  */
-
-/** Schemes the browser opens on its own, so a press never needs the host. */
-const WEB_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
-
-/** Whether a destination is one the browser can navigate to for real. */
-const isWebDestination = (url: string): boolean => {
-  if (hasControlChars(url)) return false;
-  const scheme = schemeOf(url);
-  return scheme !== null && WEB_SCHEMES.has(scheme);
-};
-
-/** A file in the vault: a relative destination, or an explicit `file:` URL. */
-const isFileDestination = (url: string): boolean => {
-  if (hasControlChars(url)) return false;
-  const scheme = schemeOf(url);
-  return scheme === null || scheme === "file:";
-};
 
 /**
  * Maps a file destination written in a note onto an `href`.
@@ -58,12 +37,7 @@ const isFileDestination = (url: string): boolean => {
  */
 export type FileLinkResolver = (url: string) => string;
 
-export const fileLinkResolver = Facet.define<
-  FileLinkResolver,
-  FileLinkResolver | null
->({
-  combine: (values) => values[0] ?? null,
-});
+export const fileLinkResolver = optionalFacet<FileLinkResolver>();
 
 /**
  * Called when a file link is pressed, in place of navigating.
@@ -75,12 +49,7 @@ export const fileLinkResolver = Facet.define<
  */
 export type FileLinkOpener = (url: string) => void;
 
-export const fileLinkOpener = Facet.define<
-  FileLinkOpener,
-  FileLinkOpener | null
->({
-  combine: (values) => values[0] ?? null,
-});
+export const fileLinkOpener = optionalFacet<FileLinkOpener>();
 
 type LinkKind = "web" | "file";
 
@@ -149,33 +118,18 @@ class LinkWidget extends WidgetType {
     }
 
     const href = resolve ? resolve(this.url) : null;
-    const anchor = document.createElement("a");
-    anchor.className = CLASS.link;
-    anchor.textContent = this.label;
-    if (href && isSafeResolvedHref(href)) {
-      anchor.href = href;
-      anchor.rel = "noopener noreferrer";
-    }
-
-    if (opener) {
-      const activate = (event: MouseEvent): void => {
-        event.preventDefault();
-        opener(this.url);
-      };
-      anchor.addEventListener("click", activate);
-      // Middle-click and ctrl-click dispatch `auxclick`, and would otherwise
-      // start a navigation CM6 never sees.
-      anchor.addEventListener("auxclick", activate);
-    }
-
-    // An anchor without an `href` is neither focusable nor announced as a link,
-    // so an app-owned one states both for itself.
-    if (!anchor.hasAttribute("href")) {
-      anchor.tabIndex = 0;
-      anchor.setAttribute("role", "link");
-    }
-
-    return anchor;
+    return anchorElement({
+      className: CLASS.link,
+      label: this.label,
+      href,
+      activate: opener
+        ? (event) => {
+            event.preventDefault();
+            opener(this.url);
+          }
+        : undefined,
+      focusable: true,
+    });
   }
 }
 

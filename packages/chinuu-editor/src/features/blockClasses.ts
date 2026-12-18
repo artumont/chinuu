@@ -1,8 +1,8 @@
-import { CLASS, HEADING_CLASSES } from "../classes.ts";
+import { CLASS, HEADING_CLASSES } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
 import type { EditorFeature } from "./types.ts";
 
-/** Block node name → the line class `theme/styles.ts` styles. */
+/** Block node name → the line class `theme/documentTheme.ts` styles. */
 const BLOCK_CLASS: Record<string, string> = {
   Blockquote: CLASS.quote,
   FencedCode: CLASS.code,

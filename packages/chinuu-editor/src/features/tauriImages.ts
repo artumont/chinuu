@@ -1,5 +1,6 @@
 import type { ImageResolver } from "./images.ts";
-import { schemeOf } from "./media.ts";
+import { schemeOf } from "./shared/media.ts";
+import { isWebviewScheme } from "./shared/urlSafety.ts";
 
 /**
  * A ready-made `resolveImage` for a Tauri host.
@@ -56,19 +57,6 @@ export interface TauriImageResolverOptions {
   ) => string | number | null | undefined;
 }
 
-/**
- * Schemes a webview can already fetch by itself, so they never need the asset
- * protocol. `asset:` is included because a host may resolve some paths itself
- * and leave the result in the document.
- */
-const WEBVIEW_SCHEMES = new Set([
-  "http:",
-  "https:",
-  "data:",
-  "blob:",
-  "asset:",
-]);
-
 /** Appends a cache-busting token without clobbering an existing query. */
 const withVersion = (url: string, token: string | number): string => {
   const value = String(token);
@@ -92,7 +80,7 @@ export const tauriImageResolver = (
     // A destination that already names something loadable is left verbatim, so a
     // note linking a remote image keeps working.
     const scheme = schemeOf(src);
-    if (scheme && WEBVIEW_SCHEMES.has(scheme)) return src;
+    if (scheme && isWebviewScheme(scheme)) return src;
 
     const absolute = resolvePath(src);
     if (!absolute) return src;

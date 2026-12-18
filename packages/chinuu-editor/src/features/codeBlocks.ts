@@ -1,8 +1,9 @@
-import { LanguageDescription, syntaxTree } from "@codemirror/language";
+import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
+import { nodeAtPos } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
 
 /**
@@ -87,10 +88,13 @@ class LanguagePickerWidget extends WidgetType {
   }
 }
 
+/** Opening fence run plus any trailing info string. */
+const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
+
 /** Position just after the opening fence run, for a fence with no info string. */
 const afterFence = (lineText: string, lineFrom: number): number => {
-  const fence = /^(\s*)(`{3,}|~{3,})/.exec(lineText);
-  return lineFrom + (fence ? fence[0].length : 3);
+  const fence = FENCE.exec(lineText);
+  return lineFrom + (fence ? fence[1].length + fence[2].length : 3);
 };
 
 /**
@@ -115,7 +119,7 @@ const pickerRule: DecorationRule = {
     addLineClass(opener.number, CLASS.codeOpen);
 
     const info = node.node.getChild("CodeInfo");
-    const fence = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(opener.text);
+    const fence = FENCE.exec(opener.text);
     const language = fence ? fence[3].trim() : "";
 
     const at = info ? info.to : afterFence(opener.text, opener.from);
@@ -170,28 +174,20 @@ const setFenceLanguage = (
   language: string,
 ): boolean => {
   const state = view.state;
-  const edits: { from: number; to: number }[] = [];
+  const fence = nodeAtPos(state, "FencedCode", pos);
+  if (!fence) return false;
 
-  syntaxTree(state).iterate({
-    enter(node) {
-      if (edits.length > 0 || node.name !== "FencedCode") return;
-      if (pos < node.from || pos > node.to) return;
-      const info = node.node.getChild("CodeInfo");
-      if (info) {
-        edits.push({ from: info.from, to: info.to });
-        return;
-      }
-      const line = state.doc.lineAt(node.from);
-      const at = afterFence(line.text, line.from);
-      edits.push({ from: at, to: at });
-    },
-  });
+  const info = fence.getChild("CodeInfo");
+  if (info) {
+    view.dispatch({
+      changes: { from: info.from, to: info.to, insert: language },
+    });
+    return true;
+  }
 
-  if (edits.length === 0) return false;
-  const [edit] = edits;
-  view.dispatch({
-    changes: { from: edit.from, to: edit.to, insert: language },
-  });
+  const line = state.doc.lineAt(fence.from);
+  const at = afterFence(line.text, line.from);
+  view.dispatch({ changes: { from: at, to: at, insert: language } });
   return true;
 };
 

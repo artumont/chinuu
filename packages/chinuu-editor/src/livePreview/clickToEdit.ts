@@ -1,6 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { enterInsertMode, revealsSource } from "../viewMode.ts";
+import { enterInsertMode } from "../core/viewMode/vimInsert.ts";
+import { revealsSource } from "../core/viewMode/viewMode.ts";
 
 /**
  * Puts the caret into a rendered widget's source when the widget is clicked.

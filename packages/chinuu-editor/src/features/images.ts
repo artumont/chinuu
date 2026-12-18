@@ -1,9 +1,10 @@
-import { Facet } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
-import { CLASS } from "../classes.ts";
+import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
+import { mediaParts } from "./shared/media.ts";
+import { isSafeSrc } from "./shared/urlSafety.ts";
+import { optionalFacet } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
-import { hasControlChars, mediaParts, schemeOf } from "./media.ts";
 
 /**
  * Images, rendered inline as `<img>`.
@@ -18,30 +19,7 @@ import { hasControlChars, mediaParts, schemeOf } from "./media.ts";
  */
 export type ImageResolver = (src: string) => string;
 
-export const imageResolver = Facet.define<ImageResolver, ImageResolver | null>({
-  combine: (values) => values[0] ?? null,
-});
-
-/** Schemes an `src` may carry. A path with no scheme is relative, and allowed. */
-const SAFE_SCHEMES = new Set(["http:", "https:", "asset:", "blob:"]);
-
-/**
- * Whether a destination may become an `src`.
- *
- * The destination is document text, so a note can contain anything at all.
- * `data:` is admitted only for images: an SVG loaded through `<img>` cannot run
- * script, but keeping the media type narrow costs nothing.
- */
-const isSafeSrc = (src: string): boolean => {
-  const trimmed = src.trim();
-  if (trimmed.length === 0) return false;
-  if (hasControlChars(trimmed)) return false;
-
-  const scheme = schemeOf(trimmed);
-  if (!scheme) return true;
-  if (scheme === "data:") return /^data:image\//i.test(trimmed);
-  return SAFE_SCHEMES.has(scheme);
-};
+export const imageResolver = optionalFacet<ImageResolver>();
 
 class ImageWidget extends WidgetType {
   constructor(
