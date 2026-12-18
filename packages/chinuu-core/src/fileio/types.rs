@@ -25,12 +25,15 @@ pub struct Folder {
 }
 
 /// Common type for both folder and file used in `flat_index`.
+#[derive(Serialize, Deserialize)]
 pub enum FsNode {
     File(File),
     Folder(Folder),
 }
 
 /// Represents a filesystem tree.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FsIndex {
     pub root_path: PathBuf,                  // abs path
     pub flat_index: HashMap<String, FsNode>, // id, File or Folder
