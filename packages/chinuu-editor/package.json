@@ -25,6 +25,7 @@
   "scripts": {
     "lint": "eslint .",
     "format": "prettier --write .",
+    "test": "node --experimental-transform-types --test tests/*.test.ts",
     "test:browser": "vite tests --open",
     "typecheck": "tsc --noEmit"
   },

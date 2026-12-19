@@ -2,6 +2,7 @@
   import type { EditorState } from "@codemirror/state";
   import { onMount, tick } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { confirm, message, open } from "@tauri-apps/plugin-dialog";
   import {
@@ -11,8 +12,10 @@
     createNote,
     deletePermanently,
     discardChanges,
+    fileMetadata,
     getMetadataFields,
     gitStatus,
+    importMedia,
     indexFolder,
     moveNote,
     NOTE_COLORS,
@@ -66,6 +69,16 @@
   } from "./lib/keybindingRuntime";
   import { buildFolderTree, findFileByPath } from "./lib/tree";
   import { resolveNoteImagePath } from "./lib/noteImages";
+  import {
+    decodeMarkdownPath,
+    dropPointToCss,
+    formatFileReference,
+    formatImageEmbed,
+    noteReferencePath,
+    shouldImportImage,
+    type DropPoint,
+  } from "./lib/noteDrop";
+  import { isImageFile } from "./lib/noteMeta";
   import { ICON_COLOR_NAMES, iconPaletteFor } from "./lib/iconColors";
   import {
     config,
@@ -85,11 +98,17 @@
     dirty: boolean;
   }
 
+  interface ImageTab {
+    kind: "image";
+    file: ChinuuFile;
+    src: string;
+  }
+
   interface SettingsTabEntry {
     kind: "settings";
   }
 
-  type EditorTab = NoteTab | SettingsTabEntry;
+  type EditorTab = NoteTab | ImageTab | SettingsTabEntry;
 
   function tabId(tab: EditorTab): string {
     return tab.kind === "settings" ? SETTINGS_TAB_ID : tab.file.path;
@@ -106,14 +125,21 @@
       : (tabs.find((tab) => tabId(tab) === activeTabId) ?? null),
   );
   const activeNoteTab = $derived(activeTab?.kind === "note" ? activeTab : null);
+  const activeImageTab = $derived(
+    activeTab?.kind === "image" ? activeTab : null,
+  );
   const settingsActive = $derived(activeTab?.kind === "settings");
-  const activeFile = $derived(activeNoteTab?.file ?? null);
+  const activeFile = $derived(
+    activeNoteTab?.file ?? activeImageTab?.file ?? null,
+  );
   const dirty = $derived(activeNoteTab?.dirty ?? false);
   let errorMessage = $state<string | null>(null);
   let gitEntries = $state<GitStatusEntry[] | null>(null);
   let gitNoRepo = $state(false);
   let gitLoading = $state(false);
   let editorPane = $state<HTMLDivElement | null>(null);
+  let imagePane = $state<HTMLDivElement | null>(null);
+  let dropTargetActive = $state(false);
 
   type FocusTarget = { kind: "panel"; panelId: string } | { kind: "editor" };
 
@@ -212,10 +238,6 @@
       theme: activeTheme,
       mode: readingMode ? "reading" : "live",
       onExPrompt: openCommandPalette,
-      onConfigureMetadata: () => {
-        const path = activeFile?.path;
-        if (path) openNoteMetadata(path);
-      },
       frontmatterFieldProvider: () =>
         getMetadataFields().map((field) => ({
           id: field.id,
@@ -242,9 +264,21 @@
       onNextTab: () => cycleTab(1),
       onPreviousTab: () => cycleTab(-1),
       resolveImage: tauriImageResolver({
-        resolvePath: (src) => resolveNoteImagePath(imageNotePath, src),
+        resolvePath: (src) => resolveNoteDestination(src),
         convertFileSrc,
       }),
+      resolveFileLink: (url) => {
+        const path = resolveNoteDestination(url);
+        return path ? convertFileSrc(path) : "";
+      },
+      openFileLink: (url) => {
+        const path = resolveNoteDestination(url);
+        if (path) void handleOpenPath(path);
+      },
+      openImage: (src) => {
+        const path = resolveNoteDestination(src);
+        if (path) void handleOpenPath(path);
+      },
     });
     editor = handle;
 
@@ -296,6 +330,48 @@
     return () => {
       disposed = true;
       unlisten?.();
+    };
+  });
+
+  onMount(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    try {
+      const webview = getCurrentWebview();
+      void webview
+        .onDragDropEvent((event) => {
+          if (disposed) return;
+          const payload = event.payload;
+          if (payload.type === "leave") {
+            dropTargetActive = false;
+            return;
+          }
+          const point = dropPointToCss(
+            payload.position,
+            window.devicePixelRatio,
+          );
+          if (payload.type === "enter" || payload.type === "over") {
+            dropTargetActive = isDropOverEditor(point);
+            return;
+          }
+          dropTargetActive = false;
+          if (!isDropOverEditor(point) || payload.paths.length === 0) return;
+          void handleDroppedPaths(payload.paths, point);
+        })
+        .then((stop) => {
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => {
+          // Native drag-drop is only available inside a Tauri webview.
+        });
+    } catch {
+      // getCurrentWebview throws outside Tauri (e.g. browser tests).
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+      dropTargetActive = false;
     };
   });
 
@@ -580,7 +656,7 @@
     }
     let activeMoved: string | null = null;
     for (const tab of tabs) {
-      if (tab.kind !== "note") continue;
+      if (tab.kind === "settings") continue;
       const mapped = repointPath(tab.file.path, oldPath, newPath);
       if (mapped === null) continue;
       const oldTabPath = tab.file.path;
@@ -589,6 +665,7 @@
         path: mapped,
         name: mapped === newPath ? basename(mapped) : tab.file.name,
       };
+      if (tab.kind === "image") tab.src = convertFileSrc(mapped);
       if (activeTabId === oldTabPath) activeMoved = mapped;
     }
     if (activeMoved !== null) activeTabId = activeMoved;
@@ -605,29 +682,25 @@
       path.startsWith(`${deletedPath}\\`);
     const removedPaths: string[] = [];
     for (const tab of tabs) {
-      if (tab.kind === "note" && isAffected(tab.file.path)) {
-        removedPaths.push(tab.file.path);
-        editorStates.delete(tab.file.path);
-      }
+      if (tab.kind === "settings") continue;
+      if (!isAffected(tab.file.path)) continue;
+      removedPaths.push(tab.file.path);
+      if (tab.kind === "note") editorStates.delete(tab.file.path);
     }
     if (removedPaths.length === 0) return;
     const activeIndex = tabs.findIndex(
-      (tab) => tab.kind === "note" && tab.file.path === activeTabId,
+      (tab) => tab.kind !== "settings" && tab.file.path === activeTabId,
     );
     const activeRemoved =
       activeTabId !== null && removedPaths.includes(activeTabId);
     tabs = tabs.filter(
-      (tab) => tab.kind !== "note" || !removedPaths.includes(tab.file.path),
+      (tab) => tab.kind === "settings" || !removedPaths.includes(tab.file.path),
     );
     if (!activeRemoved) return;
     const nextIndex = Math.min(Math.max(activeIndex, 0), tabs.length - 1);
     const next = tabs[nextIndex] ?? null;
-    if (next?.kind === "settings") {
-      activeTabId = SETTINGS_TAB_ID;
-      return;
-    }
     if (next) {
-      showTabInEditor(next);
+      showTab(next);
       return;
     }
     activeTabId = null;
@@ -1053,23 +1126,32 @@
     editorStates.set(tab.file.path, editor.view.state);
   }
 
+  function showTab(tab: EditorTab) {
+    if (tab.kind === "settings") {
+      activeTabId = SETTINGS_TAB_ID;
+      return;
+    }
+    if (tab.kind === "image") {
+      activeTabId = tab.file.path;
+      imageNotePath = null;
+      return;
+    }
+    showTabInEditor(tab);
+  }
+
   function activateTab(id: string, options: { focusEditor?: boolean } = {}) {
     const tab = tabs.find((item) => tabId(item) === id);
     if (!tab) return;
     if (activeTabId === id) {
-      if (options.focusEditor && tab.kind === "note") focusEditor();
+      if (options.focusEditor && tab.kind !== "settings") focusEditor();
       return;
     }
     const wasSettings = settingsActive;
     flushAutosave();
     captureActiveEditorState();
-    if (tab.kind === "settings") {
-      activeTabId = SETTINGS_TAB_ID;
-      return;
-    }
-    showTabInEditor(tab);
+    showTab(tab);
     if (options.focusEditor) {
-      if (wasSettings) focusEditorAfterDisplay();
+      if (wasSettings && tab.kind !== "image") focusEditorAfterDisplay();
       else focusEditor();
     }
   }
@@ -1169,10 +1251,132 @@
     return true;
   }
 
+  function resolveNoteDestination(destination: string): string | null {
+    const trimmed = decodeMarkdownPath(destination.trim());
+    if (trimmed.length === 0) return null;
+    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+    const isWindowsDrive = /^[a-zA-Z]:[\\/]/.test(trimmed);
+    if (hasScheme && !isWindowsDrive) return null;
+    return resolveNoteImagePath(imageNotePath, trimmed, {
+      exists: (path) =>
+        fsIndex !== null && findFileByPath(fsIndex, path) !== null,
+    });
+  }
+
+  async function openImageTab(path: string, epoch: number) {
+    try {
+      const file = await fileMetadata(path);
+      if (epoch !== stateEpoch) return;
+      const alreadyOpen = tabs.find(
+        (tab): tab is ImageTab =>
+          tab.kind === "image" && tab.file.path === file.path,
+      );
+      if (alreadyOpen) {
+        activateTab(alreadyOpen.file.path, { focusEditor: false });
+        return;
+      }
+      flushAutosave();
+      captureActiveEditorState();
+      const newTab: ImageTab = {
+        kind: "image",
+        file,
+        src: convertFileSrc(file.path),
+      };
+      tabs.push(newTab);
+      activateTab(newTab.file.path, { focusEditor: false });
+      errorMessage = null;
+    } catch (error) {
+      if (epoch !== stateEpoch) return;
+      errorMessage = formatError(error);
+    }
+  }
+
+  function isDropOverEditor(point: DropPoint): boolean {
+    if (
+      !editorPane ||
+      activeNoteTab === null ||
+      settingsActive ||
+      readingMode
+    ) {
+      return false;
+    }
+    const rect = editorPane.getBoundingClientRect();
+    return (
+      point.x >= rect.left &&
+      point.x <= rect.right &&
+      point.y >= rect.top &&
+      point.y <= rect.bottom
+    );
+  }
+
+  async function handleDroppedPaths(
+    paths: readonly string[],
+    point: DropPoint,
+  ): Promise<void> {
+    const handle = editor;
+    const tab = activeNoteTab;
+    if (!handle || !tab || paths.length === 0) return;
+
+    return withAutosavePaused(async () => {
+      const notePath = tab.file.path;
+      const root = fsIndex?.rootPath ?? null;
+      const workspace = workspaceEpoch;
+      const position =
+        handle.view.posAtCoords(point) ?? handle.view.posAtCoords(point, false);
+      const snippets: string[] = [];
+      let imported = false;
+      let failure: string | null = null;
+
+      for (const path of paths) {
+        try {
+          const source = await fileMetadata(path);
+          if (workspaceEpoch !== workspace) return;
+          const image = isImageFile(source.path);
+          let destination: string;
+          if (image && shouldImportImage(source.path, notePath, root)) {
+            const copied = await importMedia(source.path, notePath);
+            if (workspaceEpoch !== workspace) return;
+            destination = noteReferencePath(notePath, copied.path, root);
+            imported = true;
+          } else {
+            destination = noteReferencePath(notePath, source.path, root);
+          }
+          snippets.push(
+            image
+              ? formatImageEmbed(destination)
+              : formatFileReference(source.name, destination),
+          );
+        } catch (error) {
+          if (workspaceEpoch !== workspace) return;
+          failure = formatError(error);
+        }
+      }
+
+      if (
+        activeNoteTab?.file.path === notePath &&
+        editor === handle &&
+        snippets.length > 0
+      ) {
+        handle.insertAt(snippets.join("\n"), position);
+        errorMessage = failure;
+      } else if (failure !== null) {
+        errorMessage = failure;
+      }
+
+      if (imported && root !== null) {
+        await refreshTreeAfterMutation(root, workspace);
+      }
+    });
+  }
+
   async function handleOpenPath(path: string) {
     if (!editor) return;
     const epoch = claimEpoch();
     clearAutosaveTimer();
+    if (isImageFile(path)) {
+      await openImageTab(path, epoch);
+      return;
+    }
     const existing = findTab(path);
     if (existing) {
       activateTab(existing.file.path, { focusEditor: false });
@@ -1410,9 +1614,11 @@
   async function closeTabByPath(path: string): Promise<void> {
     if (!editor) return;
     captureActiveEditorState();
-    const initialTab = findTab(path);
+    const initialTab = tabs.find(
+      (tab) => tab.kind !== "settings" && tab.file.path === path,
+    );
     if (!initialTab) return;
-    if (initialTab.dirty) {
+    if (initialTab.kind === "note" && initialTab.dirty) {
       const epoch = claimEpoch();
       const choice = await promptUnsavedChanges(initialTab.file.name);
       if (epoch !== stateEpoch) return;
@@ -1425,7 +1631,7 @@
       }
     }
     const index = tabs.findIndex(
-      (tab) => tab.kind === "note" && tab.file.path === path,
+      (tab) => tab.kind !== "settings" && tab.file.path === path,
     );
     if (index === -1) return;
     const wasActive = activeTabId === path;
@@ -1435,12 +1641,8 @@
     }
     tabs.splice(index, 1);
     const nextTab = tabs[Math.min(index, tabs.length - 1)] ?? null;
-    if (nextTab?.kind === "settings") {
-      activeTabId = SETTINGS_TAB_ID;
-      return;
-    }
     if (nextTab) {
-      showTabInEditor(nextTab);
+      showTab(nextTab);
       focusEditor();
     } else {
       activeTabId = null;
@@ -1477,14 +1679,16 @@
         run: () => closeOtherTabs(id),
       },
     ];
+    if (tab.kind !== "settings") {
+      items.push({
+        id: "copy-path",
+        label: "Copy path",
+        icon: "copy-path",
+        run: () => copyToClipboard(tab.file.path, "path"),
+      });
+    }
     if (tab.kind === "note") {
       items.push(
-        {
-          id: "copy-path",
-          label: "Copy path",
-          icon: "copy-path",
-          run: () => copyToClipboard(tab.file.path, "path"),
-        },
         {
           id: "configure-metadata-separator",
           label: "",
@@ -1517,12 +1721,8 @@
     tabs.splice(index, 1);
     if (!wasActive) return;
     const nextTab = tabs[Math.min(index, tabs.length - 1)] ?? null;
-    if (nextTab?.kind === "settings") {
-      activeTabId = SETTINGS_TAB_ID;
-      return;
-    }
     if (nextTab) {
-      showTabInEditor(nextTab);
+      showTab(nextTab);
       focusEditorAfterDisplay();
       return;
     }
@@ -1580,6 +1780,10 @@
       return;
     }
     if (!folderTree) return;
+    if (activeImageTab) {
+      imagePane?.focus();
+      return;
+    }
     editor?.view.focus();
   }
 
@@ -2369,7 +2573,7 @@
                 <span class="editor-tab-name">Settings</span>
               {:else}
                 <span class="editor-tab-name">{tab.file.name}</span>
-                {#if tab.dirty}
+                {#if tab.kind === "note" && tab.dirty}
                   <span
                     class="editor-tab-dirty dirty-dot"
                     title="Unsaved changes"
@@ -2399,8 +2603,19 @@
       <div
         class="editor-pane"
         class:settings-hidden={settingsActive}
+        class:image-hidden={activeImageTab !== null}
         bind:this={editorPane}
       ></div>
+      {#if activeImageTab}
+        <div class="image-pane" bind:this={imagePane} tabindex="-1">
+          <img
+            class="image-preview"
+            src={activeImageTab.src}
+            alt={activeImageTab.file.name}
+            draggable="false"
+          />
+        </div>
+      {/if}
       {#if settingsActive}
         <div class="settings-pane">
           <SettingsTab bind:this={settingsTab} />
@@ -2417,9 +2632,14 @@
           />
         {:else if !activeFile}
           <div class="placeholder">
-            <p>Select a note in the sidebar.</p>
+            <p>Select a note or image in the sidebar.</p>
           </div>
         {/if}
+      {/if}
+      {#if dropTargetActive}
+        <div class="editor-drop-overlay" aria-hidden="true">
+          Drop to embed or link
+        </div>
       {/if}
     </main>
 
