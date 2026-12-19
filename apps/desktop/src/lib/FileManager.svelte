@@ -43,7 +43,10 @@
     onOpenFile,
     onConfigureMetadata,
     onNewNote,
+    onStartRename,
     onCopy,
+    onTrash,
+    onDeletePermanently,
     onRefresh,
     onError,
   }: {
@@ -53,7 +56,10 @@
     onOpenFile: (file: ChinuuFile) => void;
     onConfigureMetadata: (path: string) => void;
     onNewNote: (dir: string) => void | Promise<void>;
+    onStartRename: (path: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
+    onTrash: (path: string, isFolder: boolean) => Promise<boolean>;
+    onDeletePermanently: (path: string, isFolder: boolean) => Promise<boolean>;
     onRefresh: () => void | Promise<void>;
     onError: (message: string) => void;
   } = $props();
@@ -807,10 +813,7 @@
     return null;
   }
 
-  function runAction(
-    action: () => void | Promise<void>,
-    errorMessage: string,
-  ): void {
+  function runAction(action: () => unknown, errorMessage: string): void {
     try {
       void Promise.resolve(action()).catch(() => onError(errorMessage));
     } catch {
@@ -1011,6 +1014,12 @@
         run: () => togglePinned(entry.path),
       },
       {
+        id: "rename",
+        label: "Rename",
+        icon: "edit",
+        run: () => void onStartRename(entry.path),
+      },
+      {
         id: "copy-path",
         label: "Copy path",
         icon: "copy-path",
@@ -1023,21 +1032,43 @@
         run: () => onCopy(entry.file.name, "name"),
       },
       {
-        id: "configure-metadata-separator",
-        label: "",
-        separator: true,
-      },
-      {
         id: "configure-note-metadata",
         label: "Configure metadata",
         icon: "properties",
         run: () => onConfigureMetadata(entry.path),
       },
+      {
+        id: "delete-separator",
+        label: "",
+        separator: true,
+      },
+      {
+        id: "trash",
+        label: "Move to Trash",
+        icon: "trash",
+        run: () =>
+          runAction(
+            () => onTrash(entry.path, false),
+            "Could not move note to trash",
+          ),
+      },
+      {
+        id: "delete-permanently",
+        label: "Delete Permanently",
+        icon: "trash",
+        danger: true,
+        run: () =>
+          runAction(
+            () => onDeletePermanently(entry.path, false),
+            "Could not delete note",
+          ),
+      },
     ]);
   }
 
   function handleFolderContextMenu(event: MouseEvent, path: string): void {
-    openContextMenu(event, [
+    const isRoot = path === node.folder.path;
+    const items = [
       {
         id: "open-folder",
         label: "Open folder",
@@ -1046,17 +1077,58 @@
       },
       {
         id: "new-note-here",
-        label: "New note here",
+        label: "New note",
         icon: "new-file",
         run: () => runNewNote(path),
       },
+      ...(isRoot
+        ? []
+        : [
+            {
+              id: "rename",
+              label: "Rename",
+              icon: "edit",
+              run: () => void onStartRename(path),
+            },
+          ]),
       {
         id: "copy-path",
         label: "Copy path",
         icon: "copy-path",
         run: () => onCopy(path, "path"),
       },
-    ]);
+      ...(isRoot
+        ? []
+        : [
+            {
+              id: "delete-separator",
+              label: "",
+              separator: true,
+            },
+            {
+              id: "trash",
+              label: "Move to Trash",
+              icon: "trash",
+              run: () =>
+                runAction(
+                  () => onTrash(path, true),
+                  "Could not move folder to trash",
+                ),
+            },
+            {
+              id: "delete-permanently",
+              label: "Delete Permanently",
+              icon: "trash",
+              danger: true,
+              run: () =>
+                runAction(
+                  () => onDeletePermanently(path, true),
+                  "Could not delete folder",
+                ),
+            },
+          ]),
+    ];
+    openContextMenu(event, items);
   }
 
   function handleBackgroundContextMenu(event: MouseEvent): void {

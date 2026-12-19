@@ -10,7 +10,12 @@ export type { EditorHandle } from "./editor/initEditor.ts";
 export type { EditorOptions } from "./editor/options.ts";
 
 export { builtinFeatures, defaultFeatures } from "./features/index.ts";
-export { imageResolver, type ImageResolver } from "./features/images.ts";
+export {
+  imageOpener,
+  imageResolver,
+  type ImageOpener,
+  type ImageResolver,
+} from "./features/images.ts";
 export {
   tauriImageResolver,
   type TauriImageResolverOptions,
@@ -18,8 +23,10 @@ export {
 export {
   fileLinkOpener,
   fileLinkResolver,
+  webLinkOpener,
   type FileLinkOpener,
   type FileLinkResolver,
+  type WebLinkOpener,
 } from "./features/links.ts";
 export {
   wikiLinkOpener,

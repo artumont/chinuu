@@ -92,6 +92,69 @@ fn destination_path(file: &File, dest_dir: &Path) -> Result<PathBuf, ChinuuFileI
     Ok(dest_dir.join(name))
 }
 
+/// Copies a file into `dest_dir`, creating the directory when missing.
+///
+/// An existing file is never overwritten: the copy gets a numbered sibling such
+/// as `photo-1.jpg`. A file already in `dest_dir` is returned unchanged, so
+/// importing media that is already in place does not duplicate it.
+pub fn import_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
+    let dest_dir = dest_dir.as_ref();
+    fs::create_dir_all(dest_dir).map_err(|err| ChinuuFileIoError::io(dest_dir, err))?;
+    let dest_dir =
+        fs::canonicalize(dest_dir).map_err(|err| ChinuuFileIoError::io(dest_dir, err))?;
+    let source_parent = file.path.parent().ok_or_else(|| {
+        ChinuuFileIoError::FailedPathConversion(file.path.to_string_lossy().into_owned())
+    })?;
+    if source_parent == dest_dir {
+        return new_file(&file.path);
+    }
+
+    let name = file
+        .path
+        .file_name()
+        .ok_or_else(|| {
+            ChinuuFileIoError::FailedPathConversion(file.path.to_string_lossy().into_owned())
+        })?
+        .to_string_lossy()
+        .into_owned();
+
+    for index in 0..10_000usize {
+        let dest = dest_dir.join(numbered_name(&name, index));
+        match copy_to_new(&file.path, &dest) {
+            Ok(()) => return new_file(&dest),
+            Err(ChinuuFileIoError::Io { source, .. })
+                if source.kind() == ErrorKind::AlreadyExists =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(ChinuuFileIoError::io(
+        &dest_dir,
+        io::Error::new(
+            ErrorKind::AlreadyExists,
+            "unable to pick an unused media filename",
+        ),
+    ))
+}
+
+fn numbered_name(name: &str, index: usize) -> String {
+    if index == 0 {
+        return name.to_owned();
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(name);
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if !extension.is_empty() => format!("{stem}-{index}.{extension}"),
+        _ => format!("{stem}-{index}"),
+    }
+}
+
 fn ensure_absent(dest: &Path) -> Result<(), ChinuuFileIoError> {
     match fs::symlink_metadata(dest) {
         Ok(_) => Err(ChinuuFileIoError::io(
@@ -226,6 +289,49 @@ mod tests {
         delete_folder(&folder).unwrap();
 
         assert!(!folder.path.exists());
+    }
+
+    #[test]
+    fn import_file_creates_destination_and_picks_unique_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_dir = dir.path().join("source");
+        let media_dir = dir.path().join("notes").join("media");
+        fs::create_dir_all(&source_dir).unwrap();
+        let source_path = source_dir.join("photo.jpg");
+        fs::write(&source_path, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+        let source = new_file(&source_path).unwrap();
+
+        let first = import_file(&source, &media_dir).unwrap();
+        assert_eq!(first.name, "photo.jpg");
+        assert_eq!(
+            first.path,
+            fs::canonicalize(media_dir.join("photo.jpg")).unwrap()
+        );
+        assert_eq!(fs::read(&first.path).unwrap(), [0xff, 0xd8, 0xff, 0xe0]);
+
+        let second = import_file(&source, &media_dir).unwrap();
+        assert_eq!(second.name, "photo-1.jpg");
+        assert_eq!(
+            second.path,
+            fs::canonicalize(media_dir.join("photo-1.jpg")).unwrap()
+        );
+        assert_eq!(fs::read(&second.path).unwrap(), [0xff, 0xd8, 0xff, 0xe0]);
+        assert!(source_path.exists());
+    }
+
+    #[test]
+    fn import_file_returns_file_already_in_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let media_dir = dir.path().join("media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let path = media_dir.join("photo.jpg");
+        fs::write(&path, [0xff, 0xd8]).unwrap();
+        let source = new_file(&path).unwrap();
+
+        let imported = import_file(&source, &media_dir).unwrap();
+
+        assert_eq!(imported.path, source.path);
+        assert_eq!(fs::read_dir(&media_dir).unwrap().count(), 1);
     }
 
     #[test]

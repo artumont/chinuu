@@ -55,6 +55,52 @@ pub fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn is_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control()) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), ChinuuErrorDto> {
+    let url = url.trim();
+    if !is_external_url(url) {
+        return Err(ChinuuErrorDto {
+            kind: "invalid".to_string(),
+            message: format!("unsupported external URL: {url}"),
+        });
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map_err(|err| ChinuuErrorDto {
+        kind: "io".to_string(),
+        message: format!("failed to open external URL: {err}"),
+    })?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn index_folder(root: String) -> Result<types::FsIndex, ChinuuErrorDto> {
     indexer::index(root).map_err(ChinuuErrorDto::from)
@@ -65,6 +111,11 @@ pub fn open_note(path: String) -> Result<NoteContent, ChinuuErrorDto> {
     let file = reader::new_file(path)?;
     let content = reader::read_string(&file)?;
     Ok(NoteContent { file, content })
+}
+
+#[tauri::command]
+pub fn file_metadata(path: String) -> Result<types::File, ChinuuErrorDto> {
+    reader::new_file(path).map_err(ChinuuErrorDto::from)
 }
 
 #[tauri::command]
@@ -105,6 +156,20 @@ pub fn rename_note(path: String, new_name: String) -> Result<types::File, Chinuu
 #[tauri::command]
 pub fn create_folder(dir: String, name: String) -> Result<types::Folder, ChinuuErrorDto> {
     writer::create_folder(dir, name).map_err(ChinuuErrorDto::from)
+}
+
+/// Copies a dropped file into the note's `media` folder without overwriting
+/// existing media. The returned file carries the canonical destination path.
+#[tauri::command]
+pub fn import_media(source: String, note_path: String) -> Result<types::File, ChinuuErrorDto> {
+    let note = reader::new_file(note_path)?;
+    let note_dir = note.path.parent().ok_or_else(|| {
+        ChinuuErrorDto::from(ChinuuFileIoError::FailedPathConversion(
+            note.path.to_string_lossy().into_owned(),
+        ))
+    })?;
+    let source_file = reader::new_file(source)?;
+    manager::import_file(&source_file, note_dir.join("media")).map_err(ChinuuErrorDto::from)
 }
 
 #[tauri::command]
@@ -310,8 +375,15 @@ pub fn unstage_paths(root: String, paths: Vec<String>) -> Result<(), ChinuuError
 
 #[tauri::command]
 pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto> {
-    let (repository, _workdir) = open_repository(&root)?;
+    let (repository, workdir) = open_repository(&root)?;
     let relative = std::path::Path::new(&path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(git_error(format!("path escapes repository: {path}")));
+    }
     let status = repository.status_file(relative).map_err(|err| {
         git_error(format!(
             "failed to read status for {path}: {}",
@@ -320,9 +392,12 @@ pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto>
     })?;
     let index = repository.index()?;
     if status.contains(Status::WT_NEW) || index.get_path(relative, 0).is_none() {
-        return Err(git_error(format!(
-            "cannot discard changes for untracked file: {path}"
-        )));
+        let target = workdir.join(relative);
+        match std::fs::remove_file(&target) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(ChinuuErrorDto::from(ChinuuFileIoError::io(&target, err))),
+        }
     }
     let mut checkout = CheckoutBuilder::new();
     checkout.path(path).force();
@@ -583,6 +658,80 @@ mod tests {
             fs::canonicalize(dest_dir.join("note.md")).unwrap()
         );
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "hello");
+    }
+
+    #[test]
+    fn import_media_copies_image_into_note_media_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+        let external = dir.path().join("photo.jpg");
+        let bytes = [0xff, 0xd8, 0xff, 0xe0];
+        fs::write(&external, bytes).unwrap();
+
+        let imported = import_media(path_string(&external), path_string(&note)).unwrap();
+
+        let expected = fs::canonicalize(dir.path().join("media").join("photo.jpg")).unwrap();
+        assert_eq!(imported.path, expected);
+        assert_eq!(fs::read(&imported.path).unwrap(), bytes);
+        assert!(external.exists());
+    }
+
+    #[test]
+    fn import_media_avoids_overwriting_existing_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+        let external = dir.path().join("photo.jpg");
+        fs::write(&external, b"first").unwrap();
+
+        let first = import_media(path_string(&external), path_string(&note)).unwrap();
+        fs::write(&external, b"second").unwrap();
+        let second = import_media(path_string(&external), path_string(&note)).unwrap();
+
+        assert_eq!(first.name, "photo.jpg");
+        assert_eq!(second.name, "photo-1.jpg");
+        assert_eq!(fs::read(&first.path).unwrap(), b"first");
+        assert_eq!(fs::read(&second.path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn import_media_rejects_missing_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+
+        let err = import_media(
+            path_string(&dir.path().join("missing.png")),
+            path_string(&note),
+        )
+        .unwrap_err();
+
+        assert_eq!(err.kind, "io");
+    }
+
+    #[test]
+    fn file_metadata_reads_image_without_decoding_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("photo.jpg");
+        fs::write(&image, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+
+        let file = file_metadata(path_string(&image)).unwrap();
+
+        assert_eq!(file.name, "photo.jpg");
+        assert_eq!(file.path, fs::canonicalize(&image).unwrap());
+        assert_eq!(file.size, 4);
+    }
+
+    #[test]
+    fn external_url_validation_accepts_browser_schemes() {
+        assert!(is_external_url("https://example.com/path?q=1"));
+        assert!(is_external_url("http://localhost:5173"));
+        assert!(is_external_url("mailto:test@example.com"));
+        assert!(is_external_url("tel:+123456789"));
+        assert!(!is_external_url("javascript:alert(1)"));
+        assert!(!is_external_url("file:///etc/passwd"));
+        assert!(!is_external_url(""));
     }
 
     #[test]
@@ -913,24 +1062,19 @@ mod tests {
     }
 
     #[test]
-    fn discard_changes_rejects_untracked_file() {
+    fn discard_changes_deletes_untracked_file() {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         fs::write(dir.path().join("tracked.md"), "tracked").unwrap();
         commit_all(&repo, "initial");
         fs::write(dir.path().join("untracked.md"), "new").unwrap();
 
-        let err = discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap_err();
+        discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap();
 
-        assert_eq!(err.kind, "git");
-        assert!(
-            err.message.contains("untracked"),
-            "unexpected message: {}",
-            err.message
-        );
+        assert!(!dir.path().join("untracked.md").exists());
         assert_eq!(
-            fs::read_to_string(dir.path().join("untracked.md")).unwrap(),
-            "new"
+            fs::read_to_string(dir.path().join("tracked.md")).unwrap(),
+            "tracked"
         );
     }
 

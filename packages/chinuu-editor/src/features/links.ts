@@ -1,7 +1,7 @@
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
 import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
-import { mediaParts } from "./shared/media.ts";
+import { mediaParts, plainLinkLabel } from "./shared/media.ts";
 import { isFileDestination, isWebDestination } from "./shared/urlSafety.ts";
 import { anchorElement, optionalFacet } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
@@ -51,6 +51,11 @@ export type FileLinkOpener = (url: string) => void;
 
 export const fileLinkOpener = optionalFacet<FileLinkOpener>();
 
+/** Called when an external web link is pressed. */
+export type WebLinkOpener = (url: string) => void;
+
+export const webLinkOpener = optionalFacet<WebLinkOpener>();
+
 type LinkKind = "web" | "file";
 
 class LinkWidget extends WidgetType {
@@ -97,9 +102,19 @@ class LinkWidget extends WidgetType {
       const anchor = document.createElement("a");
       anchor.className = CLASS.link;
       anchor.href = this.url;
-      anchor.target = "_blank";
-      anchor.rel = "noopener noreferrer";
       anchor.textContent = this.label;
+      anchor.rel = "noopener noreferrer";
+      const opener = view.state.facet(webLinkOpener);
+      if (opener) {
+        const activate = (event: MouseEvent) => {
+          event.preventDefault();
+          opener(this.url);
+        };
+        anchor.addEventListener("click", activate);
+        anchor.addEventListener("auxclick", activate);
+      } else {
+        anchor.target = "_blank";
+      }
       return anchor;
     }
 
@@ -147,7 +162,12 @@ const linkRule: DecorationRule = {
     if (isWebDestination(parts.url)) {
       add(
         Decoration.replace({
-          widget: new LinkWidget(parts.url, parts.label, "web", text),
+          widget: new LinkWidget(
+            parts.url,
+            plainLinkLabel(parts.label),
+            "web",
+            text,
+          ),
         }),
         from,
         to,
@@ -158,7 +178,12 @@ const linkRule: DecorationRule = {
     if (isFileDestination(parts.url)) {
       add(
         Decoration.replace({
-          widget: new LinkWidget(parts.url, parts.label, "file", text),
+          widget: new LinkWidget(
+            parts.url,
+            plainLinkLabel(parts.label),
+            "file",
+            text,
+          ),
         }),
         from,
         to,

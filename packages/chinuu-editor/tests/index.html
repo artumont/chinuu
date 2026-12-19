@@ -149,6 +149,8 @@ $$
 ![nope](javascript:alert(1))
 [[another-note|An alias]]
 [[  ]]
+![[img.png]]
+![[img.png|Wiki alt]]
 `;
 
       // A rendered `<img>` proves nothing on its own: an `<img>` whose file is
@@ -770,6 +772,9 @@ $$
           background: cs.backgroundColor,
           color: cs.color,
           items: menuEl.querySelectorAll(".cm-md-menu-item").length,
+          itemIds: [...document.querySelectorAll(".cm-md-menu-item")].map(
+            (item) => item.dataset.id,
+          ),
           groups: menuEl.querySelectorAll(".cm-md-menu-group").length,
           collapsedGroups: [
             ...menuEl.querySelectorAll(".cm-md-menu-group-collapsed"),

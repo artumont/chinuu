@@ -5,8 +5,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::open_devtools,
+            commands::open_external_url,
             commands::index_folder,
             commands::open_note,
+            commands::file_metadata,
             commands::save_note,
             commands::create_note,
             commands::delete_note,
@@ -15,6 +17,7 @@ pub fn run() {
             commands::rename_note,
             commands::create_folder,
             commands::rename_folder,
+            commands::import_media,
             commands::trash_path,
             commands::delete_permanently,
             commands::git_status,

@@ -1,8 +1,12 @@
 import type { ViewUpdate } from "@codemirror/view";
 import type { ViewMode } from "../core/viewMode/viewMode.ts";
 import type { FrontmatterFieldSuggestion } from "../features/frontmatterCompletion.ts";
-import type { ImageResolver } from "../features/images.ts";
-import type { FileLinkOpener, FileLinkResolver } from "../features/links.ts";
+import type { ImageOpener, ImageResolver } from "../features/images.ts";
+import type {
+  FileLinkOpener,
+  FileLinkResolver,
+  WebLinkOpener,
+} from "../features/links.ts";
 import type { EditorFeature } from "../features/types.ts";
 import type {
   WikiLinkOpener,
@@ -82,6 +86,13 @@ export interface EditorOptions {
    */
   readonly resolveImage?: ImageResolver;
   /**
+   * Called when a rendered image is pressed.
+   *
+   * The host decides how to preview it, for example by opening the resolved
+   * asset in an image tab. Without it an inline image stays inert.
+   */
+  readonly openImage?: ImageOpener;
+  /**
    * Maps a wiki link's target onto an `href`.
    *
    * `[[another-note]]` names a note rather than a location, so only the host knows
@@ -118,6 +129,8 @@ export interface EditorOptions {
    * file link render as a link at all, since only then does a press have an owner.
    */
   readonly openFileLink?: FileLinkOpener;
+  /** Called when a web link is pressed, instead of letting the webview navigate. */
+  readonly openWebLink?: WebLinkOpener;
   /**
    * Supplies metadata fields for YAML frontmatter completion.
    *
@@ -130,9 +143,4 @@ export interface EditorOptions {
   readonly frontmatterFieldProvider?: () => readonly FrontmatterFieldSuggestion[];
   /** Icon ids offered when completing `icon:` values in frontmatter. */
   readonly frontmatterIconOptions?: readonly string[];
-  /**
-   * Called by the editor's right-click menu item "Configure metadata".
-   * When omitted, the menu item is not rendered.
-   */
-  readonly onConfigureMetadata?: () => void;
 }

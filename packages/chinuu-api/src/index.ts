@@ -16,7 +16,9 @@ export {
   deleteNote,
   deletePermanently,
   discardChanges,
+  fileMetadata,
   gitStatus,
+  importMedia,
   indexFolder,
   moveNote,
   openNote,
@@ -28,7 +30,7 @@ export {
   unstagePaths,
 } from "./files";
 
-export { openDevtools } from "./devtools";
+export { openDevtools, openExternalUrl } from "./devtools";
 
 export type {
   ChinuuCommand,

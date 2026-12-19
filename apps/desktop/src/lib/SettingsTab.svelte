@@ -2,26 +2,15 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { builtinThemes } from "@chinuu/editor";
   import {
-    CORE_METADATA_FIELDS,
-    NOTE_COLORS,
     formatChord,
     formatKeySequence,
     getCommands,
-    getMetadataFields,
     onCommandRegistered,
-    onMetadataFieldsChanged,
     parseKeySequence,
     parseLeader,
     type ChinuuCommand,
-    type MetadataFieldDefinition,
     type ParsedKeybinding,
   } from "@chinuu/api";
-  import NoteIcon from "../icons/NoteIcon.svelte";
-  import { NOTE_ICON_IDS } from "../icons/noteIcons";
-  import {
-    buildStarterYaml,
-    starterSnippetForField,
-  } from "./metadataReference";
   import {
     clearKeybindingOverrides,
     config,
@@ -55,18 +44,11 @@
   } from "./layout.svelte.ts";
 
   type SettingsSection =
-    | "appearance"
-    | "editor"
-    | "metadata"
-    | "keybindings"
-    | "files"
-    | "layout"
-    | "plugins";
+    "appearance" | "editor" | "keybindings" | "files" | "layout" | "plugins";
 
   const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
     { id: "appearance", label: "Appearance" },
     { id: "editor", label: "Editor" },
-    { id: "metadata", label: "Metadata" },
     { id: "keybindings", label: "Keybindings" },
     { id: "files", label: "Files" },
     { id: "layout", label: "Layout" },
@@ -103,22 +85,12 @@
   let keyDrafts = $state<Record<string, string>>({});
   let keyErrors = $state<Record<string, string>>({});
   let captureInputRelease: (() => void) | null = null;
-  let metadataFields =
-    $state.raw<readonly MetadataFieldDefinition[]>(getMetadataFields());
-  let copyStatus = $state<"idle" | "copied" | "error">("idle");
-  let copyMessage = $state("");
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   const stopCommandWatch = onCommandRegistered(() => {
     registeredCommands = getCommands();
   });
-  const stopMetadataWatch = onMetadataFieldsChanged((fields) => {
-    metadataFields = fields;
-  });
   onDestroy(() => {
     stopCommandWatch();
-    stopMetadataWatch();
-    if (copyTimer !== null) clearTimeout(copyTimer);
     endCaptureInput();
   });
 
@@ -186,7 +158,6 @@
   const bindingOverrideCount = $derived(
     Object.keys(selectedLayer.bindings).length,
   );
-  const metadataStarterYaml = $derived(buildStarterYaml(metadataFields));
 
   $effect(() => {
     if (!workspaceAvailable && scope === "workspace") scope = "user";
@@ -519,61 +490,6 @@
       )
       .join(" / ");
   }
-
-  function isBuiltinField(id: string): boolean {
-    return CORE_METADATA_FIELDS.some((field) => field.id === id);
-  }
-
-  function fieldHint(field: MetadataFieldDefinition): string | null {
-    if (field.id === "tags") {
-      return "Comma-separated tags or a YAML list, for example tags: [note, idea].";
-    }
-    if (field.id === "aliases") {
-      return "Alternative note names as a YAML list.";
-    }
-    if (field.id === "cssclasses") {
-      return "CSS classes applied to the rendered note.";
-    }
-    if (field.type === "date") {
-      return "ISO date, for example 2025-01-15.";
-    }
-    if (field.type === "tags") {
-      return "Tag list or comma-separated tag names.";
-    }
-    if (field.type === "list") {
-      return "YAML list of values.";
-    }
-    if (field.type === "map") {
-      return "YAML mapping of nested properties.";
-    }
-    if (field.type === "raw") {
-      return "Raw YAML scalar value.";
-    }
-    return null;
-  }
-
-  async function copyStarterYaml(): Promise<void> {
-    const clipboard = navigator.clipboard;
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      copyStatus = "error";
-      copyMessage = "Copy failed: clipboard is unavailable.";
-      return;
-    }
-    try {
-      await clipboard.writeText(metadataStarterYaml);
-      copyStatus = "copied";
-      copyMessage = "Copied starter YAML to clipboard.";
-      if (copyTimer !== null) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        copyTimer = null;
-        copyStatus = "idle";
-        copyMessage = "";
-      }, 2500);
-    } catch (error) {
-      copyStatus = "error";
-      copyMessage = `Copy failed: ${errorText(error)}`;
-    }
-  }
 </script>
 
 <div class="settings-tab-root" bind:this={root}>
@@ -774,135 +690,6 @@
             Vim keybindings are always installed in the current editor; a
             non-modal mode is not implemented yet.
           </p>
-        </section>
-      {:else if section === "metadata"}
-        <section class="settings-section">
-          <h2 class="settings-heading">Metadata</h2>
-          <p class="settings-description">
-            Fields recognized in note YAML frontmatter. The field registry is
-            global and applies to every workspace, so the User and Workspace
-            settings scope selector does not change these entries.
-          </p>
-
-          <div class="settings-metadata-toolbar">
-            <h3 class="settings-subheading">Starter YAML</h3>
-            <button
-              type="button"
-              class="btn settings-mini-btn"
-              title="Copy starter YAML for every registered metadata field"
-              onclick={() => void copyStarterYaml()}
-            >
-              Copy starter YAML
-            </button>
-          </div>
-          <pre
-            class="settings-yaml"
-            aria-label="Starter YAML example">{metadataStarterYaml}</pre>
-          {#if copyMessage.length > 0}
-            <p
-              class={copyStatus === "error"
-                ? "settings-error"
-                : "settings-hint"}
-              role="status"
-              aria-live="polite"
-            >
-              {copyMessage}
-            </p>
-          {/if}
-          <p class="settings-hint">
-            Frontmatter completion in the editor suggests these field names and
-            values while the caret is inside the YAML block. Plugin-registered
-            fields appear automatically.
-          </p>
-
-          <div class="settings-metadata-list">
-            {#each metadataFields as field (field.id)}
-              <article class="settings-metadata-card">
-                <header class="settings-metadata-header">
-                  <div class="settings-metadata-title-row">
-                    <span class="settings-metadata-title">{field.label}</span>
-                    <code class="settings-metadata-id">{field.id}</code>
-                  </div>
-                  <div class="settings-metadata-badges">
-                    <span class="settings-badge">{field.type}</span>
-                    <span class="settings-badge">
-                      {isBuiltinField(field.id) ? "builtin" : "plugin"}
-                    </span>
-                  </div>
-                </header>
-                {#if field.description}
-                  <p class="settings-metadata-desc">{field.description}</p>
-                {/if}
-                {#if field.aliases && field.aliases.length > 0}
-                  <p class="settings-hint">
-                    Aliases: {field.aliases.join(", ")}
-                  </p>
-                {/if}
-                {#if field.type === "color"}
-                  <div
-                    class="settings-swatch-row"
-                    role="group"
-                    aria-label={`${field.label} colors`}
-                  >
-                    {#each NOTE_COLORS as option (option)}
-                      <span
-                        class={`settings-swatch fm-color-${option}`}
-                        title={option}
-                      >
-                        <span class="settings-swatch-dot" aria-hidden="true"
-                        ></span>
-                        <span>{option}</span>
-                      </span>
-                    {/each}
-                  </div>
-                {:else if field.type === "icon"}
-                  <div
-                    class="settings-icon-grid"
-                    role="group"
-                    aria-label={`${field.label} icons`}
-                  >
-                    {#each NOTE_ICON_IDS as iconId (iconId)}
-                      <span class="settings-icon-chip" title={iconId}>
-                        <span class="settings-icon-glyph" aria-hidden="true">
-                          <NoteIcon icon={iconId} />
-                        </span>
-                        <span>{iconId}</span>
-                      </span>
-                    {/each}
-                  </div>
-                {:else if field.type === "boolean"}
-                  <div
-                    class="settings-option-chips"
-                    role="group"
-                    aria-label={`${field.label} values`}
-                  >
-                    <span class="settings-option-chip">true</span>
-                    <span class="settings-option-chip">false</span>
-                  </div>
-                {:else if field.options && field.options.length > 0}
-                  <div
-                    class="settings-option-chips"
-                    role="group"
-                    aria-label={`${field.label} options`}
-                  >
-                    {#each field.options as option (option)}
-                      <span class="settings-option-chip">{option}</span>
-                    {/each}
-                  </div>
-                {/if}
-                {#if fieldHint(field)}
-                  <p class="settings-hint">{fieldHint(field)}</p>
-                {/if}
-                <div class="settings-metadata-starter">
-                  <span class="settings-metadata-starter-label">Starter</span>
-                  <pre
-                    class="settings-yaml settings-yaml-inline">{starterSnippetForField(
-                      field,
-                    )}</pre>
-                </div>
-              </article>
-            {/each}
-          </div>
         </section>
       {:else if section === "keybindings"}
         <section class="settings-section">

@@ -118,6 +118,19 @@ mod tests {
     }
 
     #[test]
+    fn read_bytes_reads_non_utf8_as_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let bytes = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80];
+        fs::write(&path, bytes).unwrap();
+        let file = new_file(&path).unwrap();
+
+        assert_eq!(read_bytes(&file).unwrap(), bytes);
+        let err = read_string(&file).unwrap_err();
+        assert!(matches!(err, ChinuuFileIoError::Io { path: p, .. } if p == file.path));
+    }
+
+    #[test]
     fn read_missing_file_is_io_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = fs::canonicalize(dir.path()).unwrap().join("missing.md");

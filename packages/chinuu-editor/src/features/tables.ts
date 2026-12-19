@@ -5,6 +5,7 @@ import { GFM } from "@lezer/markdown";
 import { markdownTables } from "codemirror-markdown-tables";
 import { v } from "../theme/tokens.ts";
 import { tableCellFormatting } from "./tableCellFormatting.ts";
+import { staticTableCellFormatting } from "./tableCellStatic.ts";
 import type { EditorFeature } from "./types.ts";
 
 /**
@@ -71,6 +72,7 @@ export const tablesFeature: EditorFeature = {
   extensions: [
     tableVariables,
     tableControlStyles,
+    staticTableCellFormatting,
     markdownTables({
       // The cell editor is a separate CodeMirror instance and inherits nothing.
       // `defaultKeymap` is what makes the usual shortcuts act on the cell's text
