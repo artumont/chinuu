@@ -1,6 +1,8 @@
 // @ts-check
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
+import globals from "globals";
+import svelte from "eslint-plugin-svelte";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
@@ -12,8 +14,32 @@ export default defineConfig(
 
   ...tseslint.configs.recommendedTypeChecked.map((config) => ({
     ...config,
-    files: ["**/*.ts"],
+    files: ["**/*.ts", "**/*.svelte"],
   })),
+
+  ...svelte.configs.recommended,
+
+  {
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+      },
+      parserOptions: {
+        extraFileExtensions: [".svelte"],
+      },
+    },
+  },
+
+  {
+    files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        parser: tseslint.parser,
+      },
+    },
+  },
 
   {
     files: ["**/*.ts"],
@@ -23,4 +49,6 @@ export default defineConfig(
       },
     },
   },
+
+  ...svelte.configs.prettier,
 );

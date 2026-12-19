@@ -1,61 +1,347 @@
 <script lang="ts">
-  import { StateEffect } from "@codemirror/state";
-  import { EditorView } from "@codemirror/view";
-  import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import type { EditorState } from "@codemirror/state";
+  import { onMount, tick } from "svelte";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { confirm, message, open } from "@tauri-apps/plugin-dialog";
   import {
+    commitChanges,
+    copyNote,
+    createFolder,
+    createNote,
+    deletePermanently,
+    discardChanges,
+    gitStatus,
     indexFolder,
+    moveNote,
     openNote,
+    renameFolder,
+    renameNote,
     saveNote,
+    stagePaths,
+    trashPath,
+    unstagePaths,
     type ChinuuError,
     type ChinuuFile,
     type ChinuuFsIndex,
+    type GitStatusEntry,
   } from "@chinuu/api";
-  import { chinuuDark, initEditor, type EditorHandle } from "@chinuu/editor";
-  import FileTree from "./lib/FileTree.svelte";
+  import {
+    builtinThemes,
+    initEditor,
+    tauriImageResolver,
+    type ChinuuTheme,
+    type EditorHandle,
+  } from "@chinuu/editor";
+  import { iconClose } from "./icons/ui";
+  import packageJson from "../package.json";
+  import "./lib/panels";
+  import {
+    layout,
+    SIDE_ZONE_KEYBOARD_STEP,
+    type ZoneId,
+  } from "./lib/layout.svelte.ts";
+  import Sidebar from "./lib/Sidebar.svelte";
+  import MenuBar, { type MenuBarMenu } from "./lib/MenuBar.svelte";
+  import CommandPalette from "./lib/CommandPalette.svelte";
+  import ContextMenu from "./lib/ContextMenu.svelte";
+  import StartScreen from "./lib/StartScreen.svelte";
+  import {
+    contextMenu,
+    openContextMenu,
+    type ContextMenuItem,
+  } from "./lib/contextMenu.svelte.ts";
+  import { registerAppCommands } from "./lib/appCommands";
+  import { installPanelFocus, isPanelFocusChord } from "./lib/panelFocus";
   import { buildFolderTree, findFileByPath } from "./lib/tree";
+  import { resolveNoteImagePath } from "./lib/noteImages";
+  import { ICON_COLOR_NAMES, iconPaletteFor } from "./lib/iconColors";
+  import {
+    config,
+    configErrorState,
+    loadWorkspaceConfig,
+  } from "./lib/config.svelte.ts";
+  import SettingsTab from "./lib/SettingsTab.svelte";
 
+  const AUTOSAVE_DELAY_MS = 800;
+  const SETTINGS_TAB_ID = "__chinuu_settings__";
+
+  interface NoteTab {
+    kind: "note";
+    file: ChinuuFile;
+    savedContent: string;
+    dirty: boolean;
+  }
+
+  interface SettingsTabEntry {
+    kind: "settings";
+  }
+
+  type EditorTab = NoteTab | SettingsTabEntry;
+
+  function tabId(tab: EditorTab): string {
+    return tab.kind === "settings" ? SETTINGS_TAB_ID : tab.file.path;
+  }
+
+  const activeTheme = $derived(builtinThemes[config.appearance.theme]);
   let fsIndex = $state<ChinuuFsIndex | null>(null);
-  let folderTree = $derived(fsIndex ? buildFolderTree(fsIndex) : null);
-  let activeFile = $state<ChinuuFile | null>(null);
-  let dirty = $state(false);
+  const folderTree = $derived(fsIndex ? buildFolderTree(fsIndex) : null);
+  let tabs = $state<EditorTab[]>([]);
+  let activeTabId = $state<string | null>(null);
+  const activeTab = $derived(
+    activeTabId === null
+      ? null
+      : (tabs.find((tab) => tabId(tab) === activeTabId) ?? null),
+  );
+  const activeNoteTab = $derived(activeTab?.kind === "note" ? activeTab : null);
+  const settingsActive = $derived(activeTab?.kind === "settings");
+  const activeFile = $derived(activeNoteTab?.file ?? null);
+  const dirty = $derived(activeNoteTab?.dirty ?? false);
   let errorMessage = $state<string | null>(null);
-  let loading = $state(false);
+  let gitEntries = $state<GitStatusEntry[] | null>(null);
+  let gitNoRepo = $state(false);
+  let gitLoading = $state(false);
   let editorPane = $state<HTMLDivElement | null>(null);
 
+  type FocusTarget = { kind: "panel"; panelId: string } | { kind: "editor" };
+
+  let focusedPanelId = $state<string | null>(layout.firstSidePanelId());
+  let paletteOpen = $state(false);
+  let settingsTab = $state<{ showAppearance: () => void } | null>(null);
+  let readingMode = $state(config.editor.defaultViewMode === "reading");
+  let startScreen = $state<{
+    selectNext: () => void;
+    selectPrevious: () => void;
+    enterSelection: () => void;
+  } | null>(null);
+
   let editor: EditorHandle | null = null;
-  let savedContent = "";
+  let editorVimMode = "normal";
+  // Non-reactive cache deliberately outside Svelte state: tabs only read it on
+  // switch/close, and cursor restoration must survive tab removal.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const editorStates = new Map<string, EditorState>();
+  let imageNotePath: string | null = null;
   let stateEpoch = 0;
+  let workspaceEpoch = 0;
+  let autosaveSuppressed = 0;
+  let gitEpoch = 0;
+  let lastGitSyncKey: string | null = null;
+  let pendingG = false;
+  const panelFocus = installPanelFocus({
+    isBlocked: isKeyboardBlocked,
+    isEditorTyping: () =>
+      editorVimMode === "insert" || editorVimMode === "replace",
+    onPrefixStart: () => {
+      pendingG = false;
+    },
+    focusLeft,
+    focusRight,
+    focusEditor,
+    cyclePanelFocus,
+  });
+  let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsavedPromptOpen = false;
+  let closingWindow = false;
+  let lastConfigErrorId = 0;
 
   $effect(() => {
     if (activeFile) {
       document.title = `${dirty ? "● " : ""}${activeFile.name} - chinuu`;
+    } else if (settingsActive) {
+      document.title = "Settings - chinuu";
     } else {
       document.title = "chinuu";
     }
+  });
+
+  $effect(() => {
+    const panelId = focusedPanelId;
+    if (panelId === null) return;
+    const zone = layout.zoneForPanel(panelId);
+    if (zone) {
+      if (zone.activePanelId !== panelId) {
+        focusedPanelId = zone.activePanelId ?? null;
+      }
+      return;
+    }
+    const hiddenZoneId = layout.hiddenPanels[panelId];
+    const hiddenZone =
+      hiddenZoneId === undefined
+        ? undefined
+        : layout.zones.find((item) => item.id === hiddenZoneId);
+    focusedPanelId = hiddenZone?.activePanelId ?? null;
+  });
+
+  $effect(() => {
+    const error = configErrorState.current;
+    if (error && error.id !== lastConfigErrorId) {
+      lastConfigErrorId = error.id;
+      errorMessage = error.message;
+    }
+  });
+
+  $effect(() => {
+    const mode = config.editor.defaultViewMode;
+    readingMode = mode === "reading";
+    editor?.setMode(mode);
   });
 
   onMount(() => {
     const target = editorPane;
     if (!target) return;
 
-    const handle = initEditor(target, "", { theme: chinuuDark });
-    handle.view.dispatch({
-      effects: StateEffect.appendConfig.of(
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            dirty = update.state.doc.toString() !== savedContent;
-          }
-        }),
-      ),
+    const handle = initEditor(target, "", {
+      theme: activeTheme,
+      mode: readingMode ? "reading" : "live",
+      onExPrompt: openCommandPalette,
+      vimModeCallback: (mode) => {
+        editorVimMode = mode;
+      },
+      onUpdate: (update) => {
+        if (!update.docChanged) return;
+        const tab = activeNoteTab;
+        if (!tab) return;
+        tab.dirty = update.state.doc.toString() !== tab.savedContent;
+        if (tab.dirty) scheduleAutosave();
+        else clearAutosaveTimer();
+      },
+      onNextTab: () => cycleTab(1),
+      onPreviousTab: () => cycleTab(-1),
+      resolveImage: tauriImageResolver({
+        resolvePath: (src) => resolveNoteImagePath(imageNotePath, src),
+        convertFileSrc,
+      }),
     });
     editor = handle;
 
     return () => {
+      panelFocus.clearPrefix();
       handle.destroy();
       editor = null;
     };
   });
+
+  onMount(() => {
+    const syncViewport = () => layout.clampSideZoneWidths();
+    const onWindowBlur = () => flushAutosave();
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      window.removeEventListener("blur", onWindowBlur);
+      clearAutosaveTimer();
+    };
+  });
+
+  onMount(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    try {
+      const currentWindow = getCurrentWindow();
+      void currentWindow
+        .onCloseRequested(async (event) => {
+          if (closingWindow) return;
+          const hasDirtyTabs = tabs.some(
+            (tab): tab is NoteTab => tab.kind === "note" && tab.dirty,
+          );
+          if (!hasDirtyTabs) return;
+          const confirmed = await confirmDirtyTabs();
+          if (!confirmed) event.preventDefault();
+        })
+        .then((stop) => {
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => {
+          // Window-close interception is only available inside a Tauri window.
+        });
+    } catch {
+      // getCurrentWindow throws when running outside Tauri (e.g. browser tests).
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
+  $effect(() => {
+    if (!config.files.autosave.enabled) clearAutosaveTimer();
+  });
+
+  $effect(() => {
+    if (!contextMenu.open) return;
+    panelFocus.clearPrefix();
+    pendingG = false;
+  });
+
+  onMount(() =>
+    registerAppCommands({
+      save: async () => {
+        await saveActiveFile();
+      },
+      saveAll: async () => {
+        await saveAllFiles();
+      },
+      quitWindow: () => requestQuit(false),
+      forceQuitWindow: () => requestQuit(true),
+      quitApp: () => requestQuit(false),
+      forceQuitApp: () => requestQuit(true),
+      closeTab: async () => {
+        if (activeTabId !== null) await closeTabById(activeTabId);
+      },
+      nextTab: () => cycleTab(1),
+      previousTab: () => cycleTab(-1),
+      openSettings: openSettingsTab,
+      refreshFolder: () => refreshActiveTab(),
+      focusFiles: () => focusExistingPanel("files"),
+      focusGit: () => focusExistingPanel("git"),
+      clearSearchHighlight,
+      toggleReadingView,
+    }),
+  );
+
+  $effect(() => {
+    const theme = activeTheme;
+    applyShellTheme(theme);
+    editor?.setTheme(theme);
+  });
+
+  $effect(() => {
+    const root = fsIndex?.rootPath ?? null;
+    const gitActive = layout.zones.some(
+      (zone) => zone.id !== "main" && zone.activePanelId === "git",
+    );
+    if (!gitActive || !root) {
+      lastGitSyncKey = null;
+      return;
+    }
+    if (root === lastGitSyncKey) return;
+    lastGitSyncKey = root;
+    void loadGitStatus(root);
+  });
+
+  function applyShellTheme(theme: ChinuuTheme) {
+    const root = document.documentElement;
+    root.style.colorScheme = theme.dark ? "dark" : "light";
+    root.style.setProperty("--bg", theme.background);
+    root.style.setProperty("--bg-panel", theme.codeBackground);
+    root.style.setProperty("--bg-elevated", theme.menuBackground);
+    root.style.setProperty("--border", theme.menuBorder);
+    root.style.setProperty("--text", theme.foreground);
+    root.style.setProperty("--text-muted", theme.headingMuted);
+    root.style.setProperty("--accent", theme.link);
+    root.style.setProperty(
+      "--accent-contrast",
+      theme.dark ? "#0f1117" : "#ffffff",
+    );
+    root.style.setProperty("--danger", theme.dark ? "#f7768e" : "#cf222e");
+    const iconPalette = iconPaletteFor(theme);
+    for (const name of ICON_COLOR_NAMES) {
+      root.style.setProperty(`--icon-${name}`, iconPalette[name]);
+    }
+  }
 
   function formatError(error: unknown): string {
     if (typeof error === "object" && error !== null && "message" in error) {
@@ -65,11 +351,500 @@
     return String(error);
   }
 
+  function isNoRepoError(error: unknown): boolean {
+    if (typeof error === "object" && error !== null && "message" in error) {
+      const message = (error as ChinuuError).message;
+      return (
+        typeof message === "string" &&
+        message.toLowerCase().includes("no git repository")
+      );
+    }
+    return false;
+  }
+
+  async function loadGitStatus(
+    root: string,
+    options: { preserveError?: boolean } = {},
+  ) {
+    const preserveError = options.preserveError ?? false;
+    const epoch = ++gitEpoch;
+    gitLoading = true;
+    try {
+      const entries = await gitStatus(root);
+      if (epoch !== gitEpoch) return;
+      gitEntries = entries;
+      gitNoRepo = false;
+      if (!preserveError) errorMessage = null;
+    } catch (error) {
+      if (epoch !== gitEpoch) return;
+      if (isNoRepoError(error)) {
+        gitEntries = [];
+        gitNoRepo = true;
+        if (!preserveError) errorMessage = null;
+      } else if (!preserveError) {
+        errorMessage = formatError(error);
+      }
+    } finally {
+      if (epoch === gitEpoch) gitLoading = false;
+    }
+  }
+
+  async function runGitOperation(
+    operation: (root: string) => Promise<unknown>,
+  ): Promise<boolean> {
+    if (!fsIndex) return false;
+    const root = fsIndex.rootPath;
+    const epoch = ++gitEpoch;
+    let failure: string | null = null;
+    try {
+      await operation(root);
+    } catch (error) {
+      failure = formatError(error);
+    }
+    if (epoch !== gitEpoch) return false;
+    errorMessage = failure;
+    await loadGitStatus(root, { preserveError: failure !== null });
+    return failure === null;
+  }
+
+  async function handleGitStage(paths: string[]) {
+    if (paths.length === 0) return;
+    await runGitOperation((root) => stagePaths(root, paths));
+  }
+
+  async function handleGitUnstage(paths: string[]) {
+    if (paths.length === 0) return;
+    await runGitOperation((root) => unstagePaths(root, paths));
+  }
+
+  async function handleGitDiscard(path: string) {
+    const entry = gitEntries?.find((item) => item.path === path);
+    const absPath = entry?.absPath ?? path;
+    const openTab = findTab(absPath) ?? findTab(path);
+    const activeTabAffected =
+      openTab !== undefined && activeTabId === openTab.file.path;
+    if (activeTabAffected) clearAutosaveTimer();
+    const discarded = await runGitOperation((root) =>
+      discardChanges(root, path),
+    );
+    if (!discarded) {
+      if (activeTabAffected && activeNoteTab?.dirty) scheduleAutosave();
+      return;
+    }
+    const tab = findTab(absPath) ?? findTab(path);
+    if (!tab) return;
+    const epoch = stateEpoch;
+    try {
+      const note = await openNote(tab.file.path);
+      if (epoch !== stateEpoch) return;
+      const target = findTab(absPath) ?? findTab(path);
+      if (!target) return;
+      editorStates.delete(target.file.path);
+      target.file = note.file;
+      target.savedContent = note.content;
+      target.dirty = false;
+      if (activeTabId === target.file.path) showTabInEditor(target);
+    } catch (error) {
+      if (epoch !== stateEpoch) return;
+      errorMessage = formatError(error);
+    }
+  }
+
+  async function handleGitCommit(message: string): Promise<boolean> {
+    const entries = gitEntries ?? [];
+    const hasStaged = entries.some((entry) => entry.staged);
+    const pathsToStage = hasStaged
+      ? []
+      : entries.filter((entry) => entry.unstaged).map((entry) => entry.path);
+    return runGitOperation(async (root) => {
+      if (pathsToStage.length > 0) await stagePaths(root, pathsToStage);
+      await commitChanges(root, message);
+    });
+  }
+
+  function copyToClipboard(text: string, label: string) {
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      errorMessage = `Could not copy ${label}: clipboard is unavailable`;
+      return;
+    }
+    void clipboard.writeText(text).then(
+      () => {
+        errorMessage = null;
+      },
+      (error: unknown) => {
+        errorMessage = `Could not copy ${label}: ${formatError(error)}`;
+      },
+    );
+  }
+
+  async function confirmDiscard(path: string): Promise<boolean> {
+    try {
+      return await confirm(`Discard changes in ${path}?`, {
+        title: "Discard changes",
+        kind: "warning",
+        okLabel: "Discard",
+        cancelLabel: "Cancel",
+      });
+    } catch (error) {
+      errorMessage = formatError(error);
+      return false;
+    }
+  }
+
+  function basename(path: string): string {
+    const trimmed = path.replace(/[\\/]+$/, "");
+    const parts = trimmed.split(/[\\/]/);
+    return parts[parts.length - 1] || trimmed;
+  }
+
+  function repointPath(
+    path: string,
+    oldPath: string,
+    newPath: string,
+  ): string | null {
+    if (path === oldPath) return newPath;
+    if (path.startsWith(`${oldPath}/`) || path.startsWith(`${oldPath}\\`)) {
+      return `${newPath}${path.slice(oldPath.length)}`;
+    }
+    return null;
+  }
+
+  function repointOpenTabs(oldPath: string, newPath: string) {
+    const movedStates: [string, EditorState][] = [];
+    for (const [statePath, state] of editorStates) {
+      const mapped = repointPath(statePath, oldPath, newPath);
+      if (mapped === null) continue;
+      editorStates.delete(statePath);
+      movedStates.push([mapped, state]);
+    }
+    for (const [mapped, state] of movedStates) {
+      editorStates.set(mapped, state);
+    }
+    let activeMoved: string | null = null;
+    for (const tab of tabs) {
+      if (tab.kind !== "note") continue;
+      const mapped = repointPath(tab.file.path, oldPath, newPath);
+      if (mapped === null) continue;
+      const oldTabPath = tab.file.path;
+      tab.file = {
+        ...tab.file,
+        path: mapped,
+        name: mapped === newPath ? basename(mapped) : tab.file.name,
+      };
+      if (activeTabId === oldTabPath) activeMoved = mapped;
+    }
+    if (activeMoved !== null) activeTabId = activeMoved;
+    if (imageNotePath !== null) {
+      imageNotePath =
+        repointPath(imageNotePath, oldPath, newPath) ?? imageNotePath;
+    }
+  }
+
+  function forgetTabsForDeletedPath(deletedPath: string) {
+    const isAffected = (path: string) =>
+      path === deletedPath ||
+      path.startsWith(`${deletedPath}/`) ||
+      path.startsWith(`${deletedPath}\\`);
+    const removedPaths: string[] = [];
+    for (const tab of tabs) {
+      if (tab.kind === "note" && isAffected(tab.file.path)) {
+        removedPaths.push(tab.file.path);
+        editorStates.delete(tab.file.path);
+      }
+    }
+    if (removedPaths.length === 0) return;
+    const activeIndex = tabs.findIndex(
+      (tab) => tab.kind === "note" && tab.file.path === activeTabId,
+    );
+    const activeRemoved =
+      activeTabId !== null && removedPaths.includes(activeTabId);
+    tabs = tabs.filter(
+      (tab) => tab.kind !== "note" || !removedPaths.includes(tab.file.path),
+    );
+    if (!activeRemoved) return;
+    const nextIndex = Math.min(Math.max(activeIndex, 0), tabs.length - 1);
+    const next = tabs[nextIndex] ?? null;
+    if (next?.kind === "settings") {
+      activeTabId = SETTINGS_TAB_ID;
+      return;
+    }
+    if (next) {
+      showTabInEditor(next);
+      return;
+    }
+    activeTabId = null;
+    imageNotePath = null;
+    if (editor) editor.setState(editor.createState(""));
+  }
+
+  function resumeAutosaveAfterTreeMutation() {
+    if (autosaveSuppressed > 0) return;
+    if (activeNoteTab?.dirty) scheduleAutosave();
+  }
+
+  async function withAutosavePaused<T>(
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    autosaveSuppressed += 1;
+    clearAutosaveTimer();
+    try {
+      return await operation();
+    } finally {
+      autosaveSuppressed = Math.max(0, autosaveSuppressed - 1);
+      resumeAutosaveAfterTreeMutation();
+    }
+  }
+
+  function isCurrentWorkspace(root: string, workspace: number): boolean {
+    return (
+      workspaceEpoch === workspace &&
+      fsIndex !== null &&
+      fsIndex.rootPath === root
+    );
+  }
+
+  function refuseWorkspaceRoot(path: string): boolean {
+    if (!fsIndex || path !== fsIndex.rootPath) return false;
+    errorMessage = "The workspace root cannot be modified";
+    return true;
+  }
+
+  async function refreshTreeAfterMutation(
+    root: string,
+    workspace: number,
+  ): Promise<boolean> {
+    await refreshFolder();
+    if (!isCurrentWorkspace(root, workspace)) return false;
+    const preserveError = errorMessage !== null;
+    await loadGitStatus(root, { preserveError });
+    return isCurrentWorkspace(root, workspace);
+  }
+
+  async function confirmTreeAction(
+    prompt: string,
+    options: { title: string; okLabel: string },
+  ): Promise<boolean> {
+    try {
+      return await confirm(prompt, {
+        title: options.title,
+        kind: "warning",
+        okLabel: options.okLabel,
+        cancelLabel: "Cancel",
+      });
+    } catch (error) {
+      errorMessage = formatError(error);
+      return false;
+    }
+  }
+
+  async function createTreeFile(
+    dir: string,
+    name: string,
+  ): Promise<string | null> {
+    if (!fsIndex) return null;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    return withAutosavePaused(async () => {
+      try {
+        const created = await createNote(dir, name);
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = null;
+        if (!(await refreshTreeAfterMutation(root, workspace))) return null;
+        return created.path;
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = formatError(error);
+        return null;
+      }
+    });
+  }
+
+  async function createTreeFolder(
+    dir: string,
+    name: string,
+  ): Promise<string | null> {
+    if (!fsIndex) return null;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    return withAutosavePaused(async () => {
+      try {
+        const created = await createFolder(dir, name);
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = null;
+        if (!(await refreshTreeAfterMutation(root, workspace))) return null;
+        return created.path;
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = formatError(error);
+        return null;
+      }
+    });
+  }
+
+  async function renameTreeEntry(
+    path: string,
+    isFolder: boolean,
+    newName: string,
+  ): Promise<string | null> {
+    if (!fsIndex) return null;
+    if (refuseWorkspaceRoot(path)) return null;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    captureActiveEditorState();
+    return withAutosavePaused(async () => {
+      try {
+        const renamed = isFolder
+          ? await renameFolder(path, newName)
+          : await renameNote(path, newName);
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = null;
+        repointOpenTabs(path, renamed.path);
+        if (!(await refreshTreeAfterMutation(root, workspace))) return null;
+        return renamed.path;
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = formatError(error);
+        return null;
+      }
+    });
+  }
+
+  async function trashTreeEntry(
+    path: string,
+    isFolder: boolean,
+  ): Promise<boolean> {
+    if (!fsIndex) return false;
+    if (refuseWorkspaceRoot(path)) return false;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    return withAutosavePaused(async () => {
+      if (config.files.confirmOnDelete) {
+        const confirmed = await confirmTreeAction(
+          `Move "${basename(path)}" to trash?`,
+          { title: "Move to trash", okLabel: "Move to Trash" },
+        );
+        if (!confirmed || !isCurrentWorkspace(root, workspace)) return false;
+      }
+      try {
+        await trashPath(path, isFolder);
+        if (!isCurrentWorkspace(root, workspace)) return false;
+        errorMessage = null;
+        forgetTabsForDeletedPath(path);
+        return await refreshTreeAfterMutation(root, workspace);
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return false;
+        errorMessage = formatError(error);
+        return false;
+      }
+    });
+  }
+
+  async function deleteTreeEntryPermanently(
+    path: string,
+    isFolder: boolean,
+  ): Promise<boolean> {
+    if (!fsIndex) return false;
+    if (refuseWorkspaceRoot(path)) return false;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    return withAutosavePaused(async () => {
+      const kindLabel = isFolder ? "folder" : "file";
+      const confirmed = await confirmTreeAction(
+        `Permanently delete ${kindLabel} "${basename(path)}"? This cannot be undone.`,
+        { title: "Delete permanently", okLabel: "Delete permanently" },
+      );
+      if (!confirmed || !isCurrentWorkspace(root, workspace)) return false;
+      try {
+        await deletePermanently(path, isFolder);
+        if (!isCurrentWorkspace(root, workspace)) return false;
+        errorMessage = null;
+        forgetTabsForDeletedPath(path);
+        return await refreshTreeAfterMutation(root, workspace);
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return false;
+        errorMessage = formatError(error);
+        return false;
+      }
+    });
+  }
+
+  async function pasteTreeEntry(
+    mode: "copy" | "cut",
+    sourcePath: string,
+    destDir: string,
+  ): Promise<string | null> {
+    if (!fsIndex) return null;
+    if (mode === "cut" && refuseWorkspaceRoot(sourcePath)) return null;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    if (mode === "cut") captureActiveEditorState();
+    return withAutosavePaused(async () => {
+      try {
+        const pasted =
+          mode === "copy"
+            ? await copyNote(sourcePath, destDir)
+            : await moveNote(sourcePath, destDir);
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = null;
+        if (mode === "cut") repointOpenTabs(sourcePath, pasted.path);
+        if (!(await refreshTreeAfterMutation(root, workspace))) return null;
+        return pasted.path;
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = formatError(error);
+        return null;
+      }
+    });
+  }
+
+  function handleTreeError(message: string) {
+    errorMessage = message;
+  }
+
+  function nextNoteFilename(dir: string): string {
+    const names: string[] = [];
+    if (fsIndex) {
+      for (const node of Object.values(fsIndex.flatIndex)) {
+        if ("Folder" in node && node.Folder.path === dir) {
+          for (const child of node.Folder.children) names.push(child.name);
+          break;
+        }
+      }
+    }
+    const configured = config.files.defaultNewNoteExtension.trim();
+    const extension = configured.replace(/^\.+/, "") || "md";
+    const base = "Untitled";
+    let candidate = `${base}.${extension}`;
+    let counter = 2;
+    while (names.includes(candidate)) {
+      candidate = `${base} ${counter}.${extension}`;
+      counter += 1;
+    }
+    return candidate;
+  }
+
+  async function handleCreateNote(dir: string) {
+    if (!fsIndex) return;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    try {
+      const created = await createNote(dir, nextNoteFilename(dir));
+      if (!isCurrentWorkspace(root, workspace)) return;
+      errorMessage = null;
+      if (!(await refreshTreeAfterMutation(root, workspace))) return;
+      await handleOpenPath(created.path);
+    } catch (error) {
+      if (!isCurrentWorkspace(root, workspace)) return;
+      errorMessage = formatError(error);
+    }
+  }
+
   async function openFolderDialog() {
     try {
       const selected = await open({ directory: true, multiple: false });
       if (!selected) return;
-      const root = Array.isArray(selected) ? selected[0] : selected;
+      const root = typeof selected === "string" ? selected : selected[0];
       if (!root) return;
       await loadNewFolder(root);
     } catch (error) {
@@ -78,28 +853,41 @@
   }
 
   function claimEpoch(): number {
-    loading = false;
     stateEpoch += 1;
     return stateEpoch;
   }
 
   async function loadNewFolder(root: string) {
+    if (!(await confirmDirtyTabs())) return;
     const epoch = claimEpoch();
-    loading = true;
+    workspaceEpoch += 1;
+    clearAutosaveTimer();
+    gitEpoch += 1;
+    gitLoading = false;
     try {
       const index = await indexFolder(root);
       if (epoch !== stateEpoch) return;
+      const workspaceResult = await loadWorkspaceConfig(index.rootPath);
+      if (epoch !== stateEpoch || workspaceResult.status === "stale") return;
+      layout.applyConfigLayout();
       fsIndex = index;
-      activeFile = null;
-      savedContent = "";
-      dirty = false;
-      errorMessage = null;
-      editor?.setValue("");
+      clearAutosaveTimer();
+      tabs = [];
+      activeTabId = null;
+      editorStates.clear();
+      imageNotePath = null;
+      errorMessage =
+        workspaceResult.status === "invalid" ||
+        workspaceResult.status === "error"
+          ? (workspaceResult.error ?? null)
+          : null;
+      gitEntries = null;
+      gitNoRepo = false;
+      lastGitSyncKey = null;
+      if (editor) editor.setState(editor.createState(""));
     } catch (error) {
       if (epoch !== stateEpoch) return;
       errorMessage = formatError(error);
-    } finally {
-      if (epoch === stateEpoch) loading = false;
     }
   }
 
@@ -107,116 +895,1122 @@
     if (!fsIndex) return;
     const root = fsIndex.rootPath;
     const epoch = claimEpoch();
-    loading = true;
+    clearAutosaveTimer();
     try {
       const index = await indexFolder(root);
       if (epoch !== stateEpoch) return;
+      const workspaceResult = await loadWorkspaceConfig(index.rootPath);
+      if (epoch !== stateEpoch || workspaceResult.status === "stale") return;
+      layout.applyConfigLayout();
       fsIndex = index;
-      errorMessage = null;
-      if (activeFile) {
-        const refreshed = findFileByPath(index, activeFile.path);
-        if (refreshed) activeFile = refreshed;
+      errorMessage =
+        workspaceResult.status === "invalid" ||
+        workspaceResult.status === "error"
+          ? (workspaceResult.error ?? null)
+          : null;
+      for (const tab of tabs) {
+        if (tab.kind !== "note") continue;
+        const refreshed = findFileByPath(index, tab.file.path);
+        if (refreshed) tab.file = refreshed;
       }
     } catch (error) {
       if (epoch !== stateEpoch) return;
       errorMessage = formatError(error);
-    } finally {
-      if (epoch === stateEpoch) loading = false;
     }
+  }
+
+  async function refreshActiveTab() {
+    if (!fsIndex) return;
+    const sideZones = layout.zones.filter((zone) => zone.id !== "main");
+    const gitActive = sideZones.some((zone) => zone.activePanelId === "git");
+    const filesActive = sideZones.some(
+      (zone) => zone.activePanelId === "files",
+    );
+    if (gitActive) await loadGitStatus(fsIndex.rootPath);
+    if (filesActive || !gitActive) await refreshFolder();
   }
 
   async function handleOpenFile(file: ChinuuFile) {
-    if (!editor) return;
-    const epoch = claimEpoch();
-    try {
-      const note = await openNote(file.path);
-      if (epoch !== stateEpoch) return;
-      savedContent = note.content;
-      activeFile = note.file;
-      editor.setValue(note.content);
-      dirty = false;
-      errorMessage = null;
-    } catch (error) {
-      if (epoch !== stateEpoch) return;
-      errorMessage = formatError(error);
+    await handleOpenPath(file.path);
+  }
+
+  function findTab(path: string): NoteTab | undefined {
+    return tabs.find(
+      (tab): tab is NoteTab => tab.kind === "note" && tab.file.path === path,
+    );
+  }
+
+  function clearAutosaveTimer() {
+    if (autosaveTimer !== null) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
     }
   }
 
-  async function saveActiveFile() {
-    if (!activeFile || !editor) return;
-    const content = editor.getValue();
-    const path = activeFile.path;
+  function scheduleAutosave() {
+    if (!config.files.autosave.enabled || autosaveSuppressed > 0) {
+      clearAutosaveTimer();
+      return;
+    }
+    clearAutosaveTimer();
+    autosaveTimer = setTimeout(() => {
+      autosaveTimer = null;
+      flushAutosave();
+    }, AUTOSAVE_DELAY_MS);
+  }
+
+  function flushAutosave() {
+    clearAutosaveTimer();
+    if (
+      !config.files.autosave.enabled ||
+      unsavedPromptOpen ||
+      autosaveSuppressed > 0
+    ) {
+      return;
+    }
+    const tab = activeNoteTab;
+    if (!tab || !tab.dirty || !editor) return;
+    void saveActiveFile();
+  }
+
+  function focusEditorAfterDisplay() {
+    void tick().then(() => {
+      if (!settingsActive) focusEditor();
+    });
+  }
+
+  function captureActiveEditorState() {
+    const note = activeNoteTab;
+    if (!editor || !note) return;
+    editorStates.set(note.file.path, editor.view.state);
+  }
+
+  function showTabInEditor(tab: NoteTab) {
+    if (!editor) return;
+    activeTabId = tab.file.path;
+    imageNotePath = tab.file.path;
+    const state =
+      editorStates.get(tab.file.path) ?? editor.createState(tab.savedContent);
+    editor.setState(state);
+    editorStates.set(tab.file.path, editor.view.state);
+  }
+
+  function activateTab(id: string, options: { focusEditor?: boolean } = {}) {
+    const tab = tabs.find((item) => tabId(item) === id);
+    if (!tab) return;
+    if (activeTabId === id) {
+      if (options.focusEditor && tab.kind === "note") focusEditor();
+      return;
+    }
+    const wasSettings = settingsActive;
+    flushAutosave();
+    captureActiveEditorState();
+    if (tab.kind === "settings") {
+      activeTabId = SETTINGS_TAB_ID;
+      return;
+    }
+    showTabInEditor(tab);
+    if (options.focusEditor) {
+      if (wasSettings) focusEditorAfterDisplay();
+      else focusEditor();
+    }
+  }
+
+  function openSettingsTab() {
+    panelFocus.clearPrefix();
+    pendingG = false;
+    const existing = tabs.find((tab) => tab.kind === "settings");
+    if (existing) {
+      activateTab(SETTINGS_TAB_ID, { focusEditor: true });
+      return;
+    }
+    flushAutosave();
+    captureActiveEditorState();
+    tabs.push({ kind: "settings" });
+    activeTabId = SETTINGS_TAB_ID;
+  }
+
+  function cycleTab(
+    direction: 1 | -1,
+    options: { focusEditor?: boolean } = {},
+  ) {
+    if (tabs.length === 0) return;
+    const currentIndex = tabs.findIndex((tab) => tabId(tab) === activeTabId);
+    const nextIndex =
+      currentIndex < 0
+        ? 0
+        : (currentIndex + direction + tabs.length) % tabs.length;
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+    const fromSettings = settingsActive;
+    activateTab(tabId(nextTab), fromSettings ? { focusEditor: true } : options);
+  }
+
+  function tabContent(tab: NoteTab): string {
+    if (activeNoteTab?.file.path === tab.file.path && editor) {
+      return editor.getValue();
+    }
+    return editorStates.get(tab.file.path)?.doc.toString() ?? tab.savedContent;
+  }
+
+  async function saveTab(tab: NoteTab, epoch: number): Promise<boolean> {
+    const content = tabContent(tab);
+    const path = tab.file.path;
     const root = fsIndex?.rootPath ?? null;
-    const epoch = claimEpoch();
     try {
       const saved = await saveNote(path, content);
-      if (epoch !== stateEpoch) return;
-      savedContent = content;
-      activeFile = saved;
-      dirty = false;
+      if (epoch !== stateEpoch) return false;
+      const target = findTab(path);
+      if (target) {
+        target.savedContent = content;
+        target.dirty = tabContent(target) !== content;
+        target.file = saved;
+      }
       errorMessage = null;
       if (root) {
         try {
           const index = await indexFolder(root);
-          if (epoch !== stateEpoch) return;
+          if (epoch !== stateEpoch) return false;
           fsIndex = index;
-          if (activeFile?.path === path) {
-            const refreshed = findFileByPath(index, path);
-            if (refreshed) activeFile = refreshed;
+          const refreshed = findFileByPath(index, path);
+          if (refreshed) {
+            const currentTarget = findTab(path);
+            if (currentTarget) currentTarget.file = refreshed;
           }
         } catch (error) {
-          if (epoch !== stateEpoch) return;
+          if (epoch !== stateEpoch) return false;
           errorMessage = `Saved, but could not refresh folder: ${formatError(error)}`;
         }
       }
+      return true;
+    } catch (error) {
+      if (epoch !== stateEpoch) return false;
+      errorMessage = formatError(error);
+      return false;
+    }
+  }
+
+  async function saveActiveFile(): Promise<boolean> {
+    const tab = activeNoteTab;
+    if (!tab || !editor) return false;
+    const epoch = claimEpoch();
+    clearAutosaveTimer();
+    return saveTab(tab, epoch);
+  }
+
+  async function saveAllFiles(): Promise<boolean> {
+    if (!editor) return false;
+    const epoch = claimEpoch();
+    clearAutosaveTimer();
+    for (const tab of [...tabs]) {
+      if (tab.kind !== "note" || !tab.dirty) continue;
+      const saved = await saveTab(tab, epoch);
+      if (epoch !== stateEpoch || !saved) return false;
+    }
+    return true;
+  }
+
+  async function handleOpenPath(path: string) {
+    if (!editor) return;
+    const epoch = claimEpoch();
+    clearAutosaveTimer();
+    const existing = findTab(path);
+    if (existing) {
+      activateTab(existing.file.path, { focusEditor: false });
+      return;
+    }
+    try {
+      const note = await openNote(path);
+      if (epoch !== stateEpoch) return;
+      const alreadyOpen = findTab(note.file.path);
+      if (alreadyOpen) {
+        activateTab(alreadyOpen.file.path, { focusEditor: false });
+        return;
+      }
+      flushAutosave();
+      captureActiveEditorState();
+      const newTab: NoteTab = {
+        kind: "note",
+        file: note.file,
+        savedContent: note.content,
+        dirty: false,
+      };
+      const cached = editorStates.get(note.file.path);
+      if (cached && cached.doc.toString() !== note.content) {
+        editorStates.delete(note.file.path);
+      }
+      tabs.push(newTab);
+      showTabInEditor(newTab);
+      errorMessage = null;
     } catch (error) {
       if (epoch !== stateEpoch) return;
       errorMessage = formatError(error);
     }
   }
 
-  function handleKeydown(event: KeyboardEvent) {
-    const modifier = event.metaKey || event.ctrlKey;
-    if (!modifier || event.altKey || event.key.toLowerCase() !== "s") return;
+  function openCommandPalette() {
+    if (paletteOpen) return;
+    panelFocus.clearPrefix();
+    pendingG = false;
+    paletteOpen = true;
+  }
+
+  function closeCommandPalette() {
+    if (!paletteOpen) return;
+    paletteOpen = false;
+    queueMicrotask(() => {
+      if (!paletteOpen && !settingsActive && folderTree) editor?.view.focus();
+    });
+  }
+
+  async function focusExistingPanel(panelId: string) {
+    if (!folderTree) return;
+    if (!layout.isPanelVisible(panelId)) {
+      layout.togglePanelVisibility(panelId);
+      await tick();
+    }
+    await focusPanel(panelId);
+  }
+
+  function clearSearchHighlight() {
+    const view = editor?.view;
+    if (!view) return;
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+
+  function toggleReadingView() {
+    readingMode = !readingMode;
+    editor?.setMode(readingMode ? "reading" : "live");
+  }
+
+  const UNSAVED_SAVE = "Save";
+  const UNSAVED_DISCARD = "Don't Save";
+  const UNSAVED_CANCEL = "Cancel";
+
+  function dialogChoiceLabel(result: unknown): string {
+    if (typeof result === "string") return result;
+    if (typeof result === "object" && result !== null && "Custom" in result) {
+      const custom = (result as { Custom?: unknown }).Custom;
+      if (typeof custom === "string") return custom;
+    }
+    return "";
+  }
+
+  async function closeCurrentWindow() {
+    closingWindow = true;
+    try {
+      await getCurrentWindow().close();
+    } catch (error) {
+      closingWindow = false;
+      errorMessage = formatError(error);
+    }
+  }
+
+  async function promptUnsavedChanges(
+    fileName: string,
+  ): Promise<"save" | "discard" | "cancel"> {
+    clearAutosaveTimer();
+    unsavedPromptOpen = true;
+    try {
+      const label = dialogChoiceLabel(
+        await message(
+          `"${fileName}" has unsaved changes. Save before closing?`,
+          {
+            title: "Unsaved changes",
+            kind: "warning",
+            buttons: {
+              yes: UNSAVED_SAVE,
+              no: UNSAVED_DISCARD,
+              cancel: UNSAVED_CANCEL,
+            },
+          },
+        ),
+      );
+      if (label === UNSAVED_SAVE || label === "Yes") return "save";
+      if (label === UNSAVED_DISCARD || label === "No") return "discard";
+      return "cancel";
+    } catch (error) {
+      errorMessage = formatError(error);
+      return "cancel";
+    } finally {
+      unsavedPromptOpen = false;
+    }
+  }
+
+  async function confirmDirtyTabs(): Promise<boolean> {
+    const dirtyTabs = tabs.filter(
+      (tab): tab is NoteTab => tab.kind === "note" && tab.dirty,
+    );
+    if (dirtyTabs.length === 0) return true;
+    const epoch = claimEpoch();
+    captureActiveEditorState();
+    for (const tab of dirtyTabs) {
+      if (epoch !== stateEpoch) return false;
+      const choice = await promptUnsavedChanges(tab.file.name);
+      if (epoch !== stateEpoch) return false;
+      if (choice === "cancel") return false;
+      if (choice === "save") {
+        const saved = await saveTab(tab, epoch);
+        if (epoch !== stateEpoch || !saved) return false;
+      } else {
+        editorStates.delete(tab.file.path);
+      }
+    }
+    return true;
+  }
+
+  async function closeTabByPath(path: string): Promise<void> {
+    if (!editor) return;
+    captureActiveEditorState();
+    const initialTab = findTab(path);
+    if (!initialTab) return;
+    if (initialTab.dirty) {
+      const epoch = claimEpoch();
+      const choice = await promptUnsavedChanges(initialTab.file.name);
+      if (epoch !== stateEpoch) return;
+      if (choice === "cancel") return;
+      if (choice === "save") {
+        const saved = await saveTab(initialTab, epoch);
+        if (epoch !== stateEpoch || !saved) return;
+      } else {
+        editorStates.delete(path);
+      }
+    }
+    const index = tabs.findIndex(
+      (tab) => tab.kind === "note" && tab.file.path === path,
+    );
+    if (index === -1) return;
+    const wasActive = activeTabId === path;
+    if (!wasActive) {
+      tabs.splice(index, 1);
+      return;
+    }
+    tabs.splice(index, 1);
+    const nextTab = tabs[Math.min(index, tabs.length - 1)] ?? null;
+    if (nextTab?.kind === "settings") {
+      activeTabId = SETTINGS_TAB_ID;
+      return;
+    }
+    if (nextTab) {
+      showTabInEditor(nextTab);
+      focusEditor();
+    } else {
+      activeTabId = null;
+      imageNotePath = null;
+      if (editor) editor.setState(editor.createState(""));
+    }
+  }
+
+  async function closeOtherTabs(keepId: string) {
+    const otherIds = tabs
+      .filter((tab) => tabId(tab) !== keepId)
+      .map((tab) => tabId(tab));
+    for (const otherId of otherIds) {
+      if (!tabs.some((tab) => tabId(tab) === otherId)) continue;
+      await closeTabById(otherId);
+      if (tabs.some((tab) => tabId(tab) === otherId)) return;
+    }
+  }
+
+  function handleTabContextMenu(event: MouseEvent, tab: EditorTab) {
+    const id = tabId(tab);
+    const items: ContextMenuItem[] = [
+      {
+        id: "close-tab",
+        label: "Close",
+        run: () => closeTabById(id),
+      },
+      {
+        id: "close-other-tabs",
+        label: "Close others",
+        disabled: tabs.length <= 1,
+        run: () => closeOtherTabs(id),
+      },
+    ];
+    if (tab.kind === "note") {
+      items.push({
+        id: "copy-path",
+        label: "Copy path",
+        run: () => copyToClipboard(tab.file.path, "path"),
+      });
+    }
+    openContextMenu(event, items);
+  }
+
+  function handleWindowContextMenu(event: MouseEvent) {
+    if (event.defaultPrevented) return;
+    if (isTextEntryTarget(event.target)) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".cm-md-reading") !== null
+    ) {
+      return;
+    }
     event.preventDefault();
-    void saveActiveFile();
+  }
+
+  async function closeTabById(id: string): Promise<void> {
+    if (id !== SETTINGS_TAB_ID) {
+      await closeTabByPath(id);
+      return;
+    }
+    const index = tabs.findIndex((tab) => tab.kind === "settings");
+    if (index === -1) return;
+    const wasActive = activeTabId === SETTINGS_TAB_ID;
+    tabs.splice(index, 1);
+    if (!wasActive) return;
+    const nextTab = tabs[Math.min(index, tabs.length - 1)] ?? null;
+    if (nextTab?.kind === "settings") {
+      activeTabId = SETTINGS_TAB_ID;
+      return;
+    }
+    if (nextTab) {
+      showTabInEditor(nextTab);
+      focusEditorAfterDisplay();
+      return;
+    }
+    activeTabId = null;
+    imageNotePath = null;
+    if (editor) editor.setState(editor.createState(""));
+  }
+
+  async function requestQuit(force: boolean) {
+    if (!force && !(await confirmDirtyTabs())) return;
+    await closeCurrentWindow();
+  }
+
+  function isEditorMenuOpen(): boolean {
+    return (
+      editor !== null &&
+      editor.view.dom.querySelector(".cm-md-menu:not([hidden])") !== null
+    );
+  }
+
+  function isKeyboardBlocked(): boolean {
+    return contextMenu.open || paletteOpen || isEditorMenuOpen();
+  }
+
+  async function focusPanel(panelId: string) {
+    if (!folderTree) return;
+    const zone = layout.zoneForPanel(panelId);
+    if (!zone) return;
+    pendingG = false;
+    layout.setActivePanel(zone.id, panelId);
+    focusedPanelId = panelId;
+    await tick();
+    layout.getPanelHandle(panelId)?.focus?.();
+  }
+
+  function handleFocusPanel(panelId: string) {
+    void focusPanel(panelId);
+  }
+
+  function focusEditor() {
+    pendingG = false;
+    focusedPanelId = null;
+    if (settingsActive) {
+      document
+        .querySelector<HTMLElement>(".settings-nav-item[aria-selected='true']")
+        ?.focus();
+      return;
+    }
+    if (!folderTree) return;
+    editor?.view.focus();
+  }
+
+  function handleFocusZone(zoneId: ZoneId) {
+    const zone = layout.zones.find((item) => item.id === zoneId);
+    const panelId = zone?.activePanelId ?? null;
+    if (panelId === null) return;
+    pendingG = false;
+    focusedPanelId = panelId;
+  }
+
+  function focusAdjacentZone(direction: -1 | 1) {
+    if (!folderTree) return;
+    const currentZoneId =
+      focusedPanelId === null
+        ? "main"
+        : (layout.zoneForPanel(focusedPanelId)?.id ?? "main");
+    if (!currentZoneId) return;
+    const currentIndex = layout.zones.findIndex(
+      (zone) => zone.id === currentZoneId,
+    );
+    if (currentIndex === -1) return;
+    for (
+      let index = currentIndex + direction;
+      index >= 0 && index < layout.zones.length;
+      index += direction
+    ) {
+      const zone = layout.zones[index];
+      if (zone.id === "main") {
+        focusEditor();
+        return;
+      }
+      if (zone.panels.length === 0) continue;
+      const panelId =
+        zone.activePanelId !== null && zone.panels.includes(zone.activePanelId)
+          ? zone.activePanelId
+          : zone.panels[0];
+      if (panelId) {
+        void focusPanel(panelId);
+        return;
+      }
+    }
+  }
+
+  function focusLeft() {
+    focusAdjacentZone(-1);
+  }
+
+  function focusRight() {
+    focusAdjacentZone(1);
+  }
+
+  function focusActiveEditor(): EditorHandle | null {
+    if (!activeNoteTab || !editor) return null;
+    editor.view.focus();
+    return editor;
+  }
+
+  function selectedEditorText(editorHandle: EditorHandle): string | null {
+    const range = editorHandle.view.state.selection.main;
+    if (range.empty) return null;
+    return editorHandle.view.state.sliceDoc(range.from, range.to);
+  }
+
+  function undoEditor() {
+    focusActiveEditor()?.undo();
+  }
+
+  function redoEditor() {
+    focusActiveEditor()?.redo();
+  }
+
+  function selectAllEditor() {
+    focusActiveEditor()?.selectAll();
+  }
+
+  async function copyEditorSelection(): Promise<void> {
+    const target = focusActiveEditor();
+    if (!target) return;
+    const text = selectedEditorText(target);
+    if (text === null) return;
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      errorMessage = "Could not copy selection: clipboard is unavailable";
+      return;
+    }
+    try {
+      await clipboard.writeText(text);
+      errorMessage = null;
+    } catch (error) {
+      errorMessage = `Could not copy selection: ${formatError(error)}`;
+    }
+  }
+
+  async function cutEditorSelection(): Promise<void> {
+    const target = focusActiveEditor();
+    if (!target) return;
+    const text = selectedEditorText(target);
+    if (text === null) return;
+    const tabPath = activeNoteTab?.file.path;
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      errorMessage = "Could not cut selection: clipboard is unavailable";
+      return;
+    }
+    try {
+      await clipboard.writeText(text);
+    } catch (error) {
+      errorMessage = `Could not cut selection: ${formatError(error)}`;
+      return;
+    }
+    if (activeNoteTab?.file.path !== tabPath) return;
+    const range = target.view.state.selection.main;
+    if (range.empty) return;
+    target.view.dispatch({
+      changes: { from: range.from, to: range.to, insert: "" },
+      selection: { anchor: range.from },
+      userEvent: "delete.cut",
+    });
+    errorMessage = null;
+  }
+
+  async function pasteEditorSelection(): Promise<void> {
+    const target = focusActiveEditor();
+    if (!target) return;
+    const tabPath = activeNoteTab?.file.path;
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.readText !== "function") {
+      errorMessage = "Could not paste: clipboard is unavailable";
+      return;
+    }
+    try {
+      const text = await clipboard.readText();
+      if (!text || activeNoteTab?.file.path !== tabPath) return;
+      target.view.dispatch({
+        ...target.view.state.replaceSelection(text),
+        userEvent: "input.paste",
+      });
+      errorMessage = null;
+    } catch (error) {
+      errorMessage = `Could not paste: ${formatError(error)}`;
+    }
+  }
+
+  async function openSettingsAppearance() {
+    openSettingsTab();
+    await tick();
+    settingsTab?.showAppearance();
+  }
+
+  async function startTreeNewNote() {
+    if (!folderTree) return;
+    await focusExistingPanel("files");
+    layout.getPanelHandle("files")?.startNewNote?.();
+  }
+
+  async function showTreeKeybindings() {
+    if (!folderTree) return;
+    await focusExistingPanel("files");
+    layout.getPanelHandle("files")?.showHelp?.();
+  }
+
+  async function showAboutDialog() {
+    try {
+      await message(`chinuu ${packageJson.version}`, {
+        title: "About chinuu",
+        kind: "info",
+        buttons: { ok: "OK" },
+      });
+    } catch (error) {
+      errorMessage = formatError(error);
+    }
+  }
+
+  const menus = $derived.by((): MenuBarMenu[] => [
+    {
+      id: "file",
+      label: "File",
+      items: [
+        {
+          id: "new-note",
+          label: "New note",
+          hint: "a in tree",
+          disabled: folderTree === null,
+          run: startTreeNewNote,
+        },
+        {
+          id: "open-folder",
+          label: "Open folder...",
+          hint: "Ctrl+O",
+          run: openFolderDialog,
+        },
+        {
+          id: "save-note",
+          label: "Save note",
+          hint: "Ctrl+S",
+          disabled: activeNoteTab === null,
+          run: async () => {
+            await saveActiveFile();
+          },
+        },
+        {
+          id: "save-all",
+          label: "Save all",
+          disabled: !tabs.some((tab) => tab.kind === "note"),
+          run: async () => {
+            await saveAllFiles();
+          },
+        },
+        {
+          id: "close-tab",
+          label: "Close tab",
+          disabled: activeTabId === null,
+          run: async () => {
+            if (activeTabId !== null) await closeTabById(activeTabId);
+          },
+        },
+        { id: "file-separator", label: "", separator: true },
+        {
+          id: "quit",
+          label: "Quit",
+          run: () => requestQuit(false),
+        },
+      ],
+    },
+    {
+      id: "edit",
+      label: "Edit",
+      items: [
+        {
+          id: "undo",
+          label: "Undo",
+          hint: "Ctrl+Z",
+          disabled: activeNoteTab === null,
+          run: undoEditor,
+        },
+        {
+          id: "redo",
+          label: "Redo",
+          hint: "Ctrl+Y / Ctrl+Shift+Z",
+          disabled: activeNoteTab === null,
+          run: redoEditor,
+        },
+        { id: "edit-separator-1", label: "", separator: true },
+        {
+          id: "cut",
+          label: "Cut",
+          hint: "Ctrl+X",
+          disabled: activeNoteTab === null,
+          run: cutEditorSelection,
+        },
+        {
+          id: "copy",
+          label: "Copy",
+          hint: "Ctrl+C",
+          disabled: activeNoteTab === null,
+          run: copyEditorSelection,
+        },
+        {
+          id: "paste",
+          label: "Paste",
+          hint: "Ctrl+V",
+          disabled: activeNoteTab === null,
+          run: pasteEditorSelection,
+        },
+        {
+          id: "select-all",
+          label: "Select all",
+          hint: "Ctrl+A",
+          disabled: activeNoteTab === null,
+          run: selectAllEditor,
+        },
+        { id: "edit-separator-2", label: "", separator: true },
+        {
+          id: "command-palette",
+          label: "Command palette",
+          hint: ":",
+          run: openCommandPalette,
+        },
+      ],
+    },
+    {
+      id: "view",
+      label: "View",
+      items: [
+        {
+          id: "toggle-files-panel",
+          label: "Files panel",
+          run: () => togglePanelVisibility("files"),
+        },
+        {
+          id: "toggle-git-panel",
+          label: "Git panel",
+          run: () => togglePanelVisibility("git"),
+        },
+        {
+          id: "refresh",
+          label: "Refresh",
+          hint: "R in tree",
+          disabled: folderTree === null,
+          run: async () => {
+            await refreshActiveTab();
+          },
+        },
+        { id: "view-separator", label: "", separator: true },
+        {
+          id: "theme",
+          label: "Theme",
+          run: openSettingsAppearance,
+        },
+        {
+          id: "settings",
+          label: "Settings",
+          hint: "Ctrl+,",
+          run: openSettingsTab,
+        },
+      ],
+    },
+    {
+      id: "help",
+      label: "Help",
+      items: [
+        {
+          id: "tree-keybindings",
+          label: "Tree keybindings",
+          hint: "? in tree",
+          disabled: folderTree === null,
+          run: showTreeKeybindings,
+        },
+        {
+          id: "about",
+          label: "About",
+          run: showAboutDialog,
+        },
+      ],
+    },
+  ]);
+
+  function focusTargets(): FocusTarget[] {
+    const targets: FocusTarget[] = [];
+    for (const zone of layout.zones) {
+      if (zone.id === "main") {
+        targets.push({ kind: "editor" });
+        continue;
+      }
+      for (const panelId of zone.panels) {
+        targets.push({ kind: "panel", panelId });
+      }
+    }
+    return targets;
+  }
+
+  async function cyclePanelFocus() {
+    if (!folderTree) {
+      focusEditor();
+      return;
+    }
+    const targets = focusTargets();
+    if (targets.length === 0) return;
+    const currentIndex = targets.findIndex((target) =>
+      target.kind === "editor"
+        ? focusedPanelId === null
+        : target.panelId === focusedPanelId,
+    );
+    const next = targets[(currentIndex + 1) % targets.length];
+    if (next.kind === "editor") {
+      focusEditor();
+    } else {
+      await focusPanel(next.panelId);
+    }
+  }
+
+  function isTextEntryTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return (
+      target.closest("a, input, textarea, select, [contenteditable='true']") !==
+      null
+    );
+  }
+
+  function isButtonTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return target.closest("button") !== null;
+  }
+
+  function handlePanelKey(event: KeyboardEvent) {
+    const panelId = focusedPanelId;
+    if (!panelId) return;
+    const panelHandle = layout.getPanelHandle(panelId);
+    if (!panelHandle) return;
+    if (panelHandle.handleKey?.(event)) {
+      pendingG = false;
+      event.preventDefault();
+      return;
+    }
+    const { key } = event;
+    if (key === "g") {
+      event.preventDefault();
+      if (pendingG) {
+        pendingG = false;
+        panelHandle.selectFirst?.();
+      } else {
+        pendingG = true;
+      }
+      return;
+    }
+    if (key === "G") {
+      event.preventDefault();
+      pendingG = false;
+      panelHandle.selectLast?.();
+      return;
+    }
+    pendingG = false;
+    if (key === "j" || key === "ArrowDown") {
+      event.preventDefault();
+      panelHandle.selectNext?.();
+    } else if (key === "k" || key === "ArrowUp") {
+      event.preventDefault();
+      panelHandle.selectPrevious?.();
+    } else if (key === "Enter") {
+      event.preventDefault();
+      panelHandle.enterSelection?.();
+    } else if (key === "h") {
+      event.preventDefault();
+      panelHandle.collapseSelection?.();
+    } else if (key === "l") {
+      event.preventDefault();
+      panelHandle.expandSelection?.();
+    }
+  }
+
+  function togglePanelVisibility(panelId: string) {
+    const wasVisible = layout.isPanelVisible(panelId);
+    layout.togglePanelVisibility(panelId);
+    if (wasVisible && focusedPanelId === panelId) {
+      focusedPanelId = null;
+    }
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (paletteOpen) {
+      if (!target.closest(".command-palette")) closeCommandPalette();
+      return;
+    }
+    if (target.closest(".zone-resize-handle")) return;
+    if (target.closest(".editor-tab-strip")) return;
+    if (target.closest(".settings-pane")) return;
+    const zoneElement = target.closest<HTMLElement>("[data-zone-id]");
+    if (zoneElement) {
+      if (target.closest(".zone-tabs")) return;
+      const zoneId = zoneElement.dataset.zoneId;
+      const zone = layout.zones.find((item) => item.id === zoneId);
+      const activePanelId = zone?.activePanelId ?? null;
+      if (activePanelId) {
+        focusedPanelId = activePanelId;
+        pendingG = false;
+        if (!isTextEntryTarget(target)) {
+          layout.getPanelHandle(activePanelId)?.focus?.();
+        }
+      }
+      return;
+    }
+    if (target.closest(".editor-area")) {
+      focusEditor();
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (isKeyboardBlocked()) return;
+    if (panelFocus.isArmed() && !isPanelFocusChord(event)) {
+      panelFocus.clearPrefix();
+    }
+    if (
+      event.key === "Tab" &&
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      cycleTab(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (
+      event.key.toLowerCase() === "o" &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      void openFolderDialog();
+      return;
+    }
+
+    if (
+      event.key === "," &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      openSettingsTab();
+      return;
+    }
+
+    const modifier = event.metaKey || event.ctrlKey;
+    if (modifier && !event.altKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      void saveActiveFile();
+      return;
+    }
+
+    const resizeHandle =
+      event.target instanceof HTMLElement
+        ? event.target.closest<HTMLElement>(".zone-resize-handle")
+        : null;
+    if (resizeHandle && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const zoneId = resizeHandle.dataset.resizeZone;
+        if (zoneId === "left" || zoneId === "right") {
+          const direction = zoneId === "left" ? 1 : -1;
+          const step =
+            (event.key === "ArrowRight" ? direction : -direction) *
+            SIDE_ZONE_KEYBOARD_STEP;
+          layout.setZoneWidth(zoneId, layout.getZoneWidth(zoneId) + step);
+        }
+        return;
+      }
+    }
+
+    if (settingsActive) {
+      if (
+        event.key === "Escape" &&
+        focusedPanelId !== null &&
+        layout.getPanelHandle(focusedPanelId)?.handleKey?.(event)
+      ) {
+        event.preventDefault();
+      }
+      return;
+    }
+    if (!folderTree) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isTextEntryTarget(event.target)) return;
+      const onStartAction =
+        event.target instanceof HTMLElement &&
+        event.target.closest(".start-action") !== null;
+      if (
+        event.key === "Enter" &&
+        isButtonTarget(event.target) &&
+        !onStartAction
+      ) {
+        return;
+      }
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        startScreen?.selectNext();
+      } else if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        startScreen?.selectPrevious();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        startScreen?.enterSelection();
+      }
+      return;
+    }
+    if (focusedPanelId === null) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isTextEntryTarget(event.target)) return;
+    if (event.key === "Enter" && isButtonTarget(event.target)) return;
+    handlePanelKey(event);
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window
+  onkeydown={handleKeydown}
+  onpointerdown={handlePointerDown}
+  oncontextmenu={handleWindowContextMenu}
+/>
 
 <div class="app">
-  <header class="topbar">
-    <div class="topbar-left">
-      <span class="app-name">chinuu</span>
-      {#if folderTree}
-        <span class="folder-name" title={folderTree.folder.path}
-          >{folderTree.folder.name}</span
-        >
-      {/if}
-      {#if activeFile}
-        <span class="note-title">
-          {activeFile.name}
-          {#if dirty}
-            <span class="dirty-dot" title="Unsaved changes">●</span>
-          {/if}
-        </span>
-      {/if}
-    </div>
-    <div class="topbar-actions">
-      {#if fsIndex}
-        <button type="button" class="btn" onclick={refreshFolder} disabled={loading}
-          >Refresh</button
-        >
-      {/if}
-      <button
-        type="button"
-        class="btn primary"
-        onclick={openFolderDialog}
-        disabled={loading}>Open folder</button
-      >
-    </div>
-  </header>
+  <MenuBar
+    appName="chinuu"
+    {menus}
+    folderName={folderTree?.folder.name ?? null}
+    folderPath={folderTree?.folder.path ?? null}
+    noteName={activeFile?.name ?? null}
+    {dirty}
+    {settingsActive}
+  />
 
   {#if errorMessage}
     <div class="error-bar" role="alert">
@@ -224,43 +2018,174 @@
       <button
         type="button"
         class="error-dismiss"
+        title="Dismiss error"
         aria-label="Dismiss error"
-        onclick={() => (errorMessage = null)}>×</button
+        onclick={() => (errorMessage = null)}
       >
+        {@render iconClose()}
+      </button>
     </div>
   {/if}
 
   <div class="workspace">
-    {#if folderTree}
-      <aside class="sidebar">
-        <FileTree
-          node={folderTree}
-          selectedPath={activeFile?.path ?? null}
-          onOpenFile={handleOpenFile}
-        />
-      </aside>
+    {#if folderTree && layout.shouldRenderZone("left")}
+      <Sidebar
+        zoneId="left"
+        {focusedPanelId}
+        {folderTree}
+        activeFilePath={activeFile?.path ?? null}
+        {gitEntries}
+        {gitNoRepo}
+        {gitLoading}
+        onOpenFile={handleOpenFile}
+        onOpenPath={handleOpenPath}
+        onStage={handleGitStage}
+        onUnstage={handleGitUnstage}
+        onDiscard={handleGitDiscard}
+        onCommit={handleGitCommit}
+        onNewNote={handleCreateNote}
+        onCopy={copyToClipboard}
+        onCreateFile={createTreeFile}
+        onCreateFolder={createTreeFolder}
+        onRename={renameTreeEntry}
+        onTrash={trashTreeEntry}
+        onDeletePermanently={deleteTreeEntryPermanently}
+        onPaste={pasteTreeEntry}
+        onTreeError={handleTreeError}
+        onConfirmDiscard={confirmDiscard}
+        onRefresh={refreshActiveTab}
+        onOpenFolder={openFolderDialog}
+        onFocusPanel={handleFocusPanel}
+        onFocusZone={handleFocusZone}
+      />
     {/if}
 
-    <main class="editor-area">
-      <div class="editor-pane" bind:this={editorPane}></div>
-
-      {#if !folderTree}
-        <div class="placeholder">
-          <div>
-            <p>Open a folder to start editing notes.</p>
-            <button
-              type="button"
-              class="btn primary"
-              onclick={openFolderDialog}
-              disabled={loading}>Open folder</button
+    <main class="editor-area" class:focused={focusedPanelId === null}>
+      {#if tabs.length > 0}
+        <div class="editor-tab-strip" role="tablist" aria-label="Open tabs">
+          {#each tabs as tab (tabId(tab))}
+            {@const isActive = tabId(tab) === activeTabId}
+            <div
+              class="editor-tab"
+              class:active={isActive}
+              class:settings-tab={tab.kind === "settings"}
+              role="tab"
+              aria-selected={isActive}
+              tabindex={isActive ? 0 : -1}
+              title={tab.kind === "settings" ? "Settings" : tab.file.path}
+              onclick={() => activateTab(tabId(tab), { focusEditor: true })}
+              oncontextmenu={(event) => handleTabContextMenu(event, tab)}
+              onkeydown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  activateTab(tabId(tab), { focusEditor: true });
+                }
+              }}
+              onmousedown={(event) => {
+                if (event.button === 1) event.preventDefault();
+              }}
+              onauxclick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void closeTabById(tabId(tab));
+                }
+              }}
             >
-          </div>
-        </div>
-      {:else if !activeFile}
-        <div class="placeholder">
-          <p>Select a note in the sidebar.</p>
+              {#if tab.kind === "settings"}
+                <span class="editor-tab-name">Settings</span>
+              {:else}
+                <span class="editor-tab-name">{tab.file.name}</span>
+                {#if tab.dirty}
+                  <span
+                    class="editor-tab-dirty dirty-dot"
+                    title="Unsaved changes"
+                  >
+                    ●
+                  </span>
+                {/if}
+              {/if}
+              <button
+                type="button"
+                class="editor-tab-close"
+                title="Close tab"
+                aria-label={tab.kind === "settings"
+                  ? "Close Settings"
+                  : `Close ${tab.file.name}`}
+                onclick={(event) => {
+                  event.stopPropagation();
+                  void closeTabById(tabId(tab));
+                }}
+              >
+                {@render iconClose()}
+              </button>
+            </div>
+          {/each}
         </div>
       {/if}
+      <div
+        class="editor-pane"
+        class:settings-hidden={settingsActive}
+        bind:this={editorPane}
+      ></div>
+      {#if settingsActive}
+        <div class="settings-pane">
+          <SettingsTab bind:this={settingsTab} />
+        </div>
+      {/if}
+
+      {#if !settingsActive}
+        {#if !folderTree}
+          <StartScreen
+            bind:this={startScreen}
+            onOpenFolder={openFolderDialog}
+            onSettings={openSettingsTab}
+            onQuit={() => requestQuit(false)}
+          />
+        {:else if !activeFile}
+          <div class="placeholder">
+            <p>Select a note in the sidebar.</p>
+          </div>
+        {/if}
+      {/if}
     </main>
+
+    {#if folderTree && layout.shouldRenderZone("right")}
+      <Sidebar
+        zoneId="right"
+        {focusedPanelId}
+        {folderTree}
+        activeFilePath={activeFile?.path ?? null}
+        {gitEntries}
+        {gitNoRepo}
+        {gitLoading}
+        onOpenFile={handleOpenFile}
+        onOpenPath={handleOpenPath}
+        onStage={handleGitStage}
+        onUnstage={handleGitUnstage}
+        onDiscard={handleGitDiscard}
+        onCommit={handleGitCommit}
+        onNewNote={handleCreateNote}
+        onCopy={copyToClipboard}
+        onCreateFile={createTreeFile}
+        onCreateFolder={createTreeFolder}
+        onRename={renameTreeEntry}
+        onTrash={trashTreeEntry}
+        onDeletePermanently={deleteTreeEntryPermanently}
+        onPaste={pasteTreeEntry}
+        onTreeError={handleTreeError}
+        onConfirmDiscard={confirmDiscard}
+        onRefresh={refreshActiveTab}
+        onOpenFolder={openFolderDialog}
+        onFocusPanel={handleFocusPanel}
+        onFocusZone={handleFocusZone}
+      />
+    {/if}
   </div>
 </div>
+
+{#if paletteOpen}
+  <CommandPalette onClose={closeCommandPalette} />
+{/if}
+
+<ContextMenu />
