@@ -13,6 +13,14 @@ pub enum ChinuuFileIoError {
         source: io::Error,
     },
 
+    /// Moving a path to the system trash failed.
+    #[error("trash error on `{}`: {source}", path.display())]
+    Trash {
+        path: PathBuf,
+        #[source]
+        source: trash::Error,
+    },
+
     /// A directory was expected but the path is something else.
     #[error("path is not a directory: {}", .0.display())]
     NotADirectory(PathBuf),
@@ -46,6 +54,7 @@ impl ChinuuFileIoError {
     pub fn to_str(&self) -> &'static str {
         match self {
             ChinuuFileIoError::Io { .. } => "io",
+            ChinuuFileIoError::Trash { .. } => "trash",
             ChinuuFileIoError::NotADirectory(_) => "not-a-directory",
             ChinuuFileIoError::NotAFile(_) => "not-a-file",
             ChinuuFileIoError::InvalidIgnorePattern(_) => "invalid-ignore-pattern",
@@ -58,6 +67,14 @@ impl ChinuuFileIoError {
     /// Attach a path to a raw io error.
     pub fn io(path: impl Into<PathBuf>, source: io::Error) -> Self {
         ChinuuFileIoError::Io {
+            path: path.into(),
+            source,
+        }
+    }
+
+    /// Create a trash-error.
+    pub fn trash(path: impl Into<PathBuf>, source: trash::Error) -> Self {
+        ChinuuFileIoError::Trash {
             path: path.into(),
             source,
         }

@@ -4,10 +4,58 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::fileio::{errors::ChinuuFileIoError, reader::new_file, types::File};
+use crate::fileio::{
+    errors::ChinuuFileIoError,
+    reader::{new_file, new_folder},
+    types::{File, Folder},
+    writer::is_single_normal_component,
+};
 
 pub fn delete_file(file: &File) -> Result<(), ChinuuFileIoError> {
     fs::remove_file(&file.path).map_err(|err| ChinuuFileIoError::io(&file.path, err))
+}
+
+pub fn delete_permanently(file: &File) -> Result<(), ChinuuFileIoError> {
+    delete_file(file)
+}
+
+/// Permanently removes a folder tree. Callers guard the workspace root.
+pub fn delete_folder(folder: &Folder) -> Result<(), ChinuuFileIoError> {
+    fs::remove_dir_all(&folder.path).map_err(|err| ChinuuFileIoError::io(&folder.path, err))
+}
+
+pub fn rename_file(file: &File, new_name: String) -> Result<File, ChinuuFileIoError> {
+    let dest = rename_destination(&file.path, &new_name)?;
+    fs::rename(&file.path, &dest).map_err(|err| ChinuuFileIoError::io(&file.path, err))?;
+    new_file(&dest)
+}
+
+pub fn rename_folder(folder: &Folder, new_name: String) -> Result<Folder, ChinuuFileIoError> {
+    let dest = rename_destination(&folder.path, &new_name)?;
+    fs::rename(&folder.path, &dest).map_err(|err| ChinuuFileIoError::io(&folder.path, err))?;
+    new_folder(&dest)
+}
+
+fn rename_destination(source: &Path, new_name: &str) -> Result<PathBuf, ChinuuFileIoError> {
+    if !is_single_normal_component(new_name) {
+        return Err(ChinuuFileIoError::FailedPathConversion(new_name.to_owned()));
+    }
+    let parent = source.parent().ok_or_else(|| {
+        ChinuuFileIoError::FailedPathConversion(source.to_string_lossy().into_owned())
+    })?;
+    let dest = parent.join(new_name);
+    ensure_absent(&dest)?;
+    Ok(dest)
+}
+
+/// Moves a file to the system trash. Callers guard the workspace root.
+pub fn trash_file(file: &File) -> Result<(), ChinuuFileIoError> {
+    trash::delete(&file.path).map_err(|err| ChinuuFileIoError::trash(&file.path, err))
+}
+
+/// Moves a folder to the system trash. Callers guard the workspace root.
+pub fn trash_folder(folder: &Folder) -> Result<(), ChinuuFileIoError> {
+    trash::delete(&folder.path).map_err(|err| ChinuuFileIoError::trash(&folder.path, err))
 }
 
 pub fn copy_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
@@ -75,7 +123,110 @@ fn copy_to_new(source: &Path, dest: &Path) -> Result<(), ChinuuFileIoError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fileio::writer::create_file;
+    use crate::fileio::{
+        reader::read_string,
+        writer::{create_file, create_folder, write_string},
+    };
+
+    #[test]
+    fn rename_file_renames_in_same_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = create_file(dir.path(), "old.md".into()).unwrap();
+        let file = write_string(&file, "hello".into()).unwrap();
+
+        let renamed = rename_file(&file, "new.md".into()).unwrap();
+
+        assert!(!file.path.exists());
+        assert_eq!(renamed.name, "new.md");
+        assert_eq!(
+            renamed.path,
+            fs::canonicalize(dir.path().join("new.md")).unwrap()
+        );
+        assert_eq!(
+            renamed.id,
+            crate::fileio::helpers::generate_path_id(&renamed.path)
+        );
+        assert_eq!(read_string(&renamed).unwrap(), "hello");
+    }
+
+    #[test]
+    fn rename_file_rejects_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = create_file(dir.path(), "source.md".into()).unwrap();
+        create_file(dir.path(), "dest.md".into()).unwrap();
+
+        let err = rename_file(&source, "dest.md".into()).unwrap_err();
+
+        assert!(matches!(err, ChinuuFileIoError::Io { .. }));
+        assert!(source.path.exists());
+    }
+
+    #[test]
+    fn rename_file_rejects_bad_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = create_file(dir.path(), "source.md".into()).unwrap();
+
+        for bad in ["../evil.md", "/etc/x", "a/b.md"] {
+            let err = rename_file(&source, bad.into()).unwrap_err();
+            assert!(
+                matches!(err, ChinuuFileIoError::FailedPathConversion(_)),
+                "{bad} returned unexpected error: {err:?}"
+            );
+        }
+        assert!(source.path.exists());
+        assert!(!dir.path().join("evil.md").exists());
+    }
+
+    #[test]
+    fn rename_folder_renames_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = create_folder(dir.path(), "old".into()).unwrap();
+        create_file(&folder.path, "note.md".into()).unwrap();
+
+        let renamed = rename_folder(&folder, "new".into()).unwrap();
+
+        assert!(!folder.path.exists());
+        assert_eq!(renamed.name, "new");
+        assert_eq!(
+            renamed.path,
+            fs::canonicalize(dir.path().join("new")).unwrap()
+        );
+        assert!(renamed.path.join("note.md").exists());
+    }
+
+    #[test]
+    fn rename_folder_rejects_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = create_folder(dir.path(), "source".into()).unwrap();
+        create_folder(dir.path(), "dest".into()).unwrap();
+
+        let err = rename_folder(&source, "dest".into()).unwrap_err();
+
+        assert!(matches!(err, ChinuuFileIoError::Io { .. }));
+        assert!(source.path.exists());
+    }
+
+    #[test]
+    fn trash_file_removes_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = create_file(dir.path(), "trash-me.md".into()).unwrap();
+        let path = file.path.clone();
+
+        trash_file(&file).unwrap();
+
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn delete_folder_removes_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = create_folder(dir.path(), "notes".into()).unwrap();
+        create_file(&folder.path, "note.md".into()).unwrap();
+
+        delete_folder(&folder).unwrap();
+
+        assert!(!folder.path.exists());
+    }
 
     #[test]
     fn copy_rejects_existing_destination() {

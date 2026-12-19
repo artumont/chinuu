@@ -1,6 +1,10 @@
 use std::{fs, path::Path};
 
-use crate::fileio::{errors::ChinuuFileIoError, helpers::generate_path_id, types::File};
+use crate::fileio::{
+    errors::ChinuuFileIoError,
+    helpers::generate_path_id,
+    types::{File, Folder},
+};
 
 pub fn new_file(path: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
     let path = path.as_ref();
@@ -26,6 +30,33 @@ pub fn new_file(path: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
         name,
         path: canonical,
         size: metadata.len(),
+    })
+}
+
+pub fn new_folder(path: impl AsRef<Path>) -> Result<Folder, ChinuuFileIoError> {
+    let path = path.as_ref();
+    let canonical = fs::canonicalize(path).map_err(|err| ChinuuFileIoError::io(path, err))?;
+    let metadata =
+        fs::metadata(&canonical).map_err(|err| ChinuuFileIoError::io(&canonical, err))?;
+
+    if !metadata.is_dir() {
+        return Err(ChinuuFileIoError::NotADirectory(canonical));
+    }
+
+    let name = canonical
+        .file_name()
+        .ok_or_else(|| {
+            ChinuuFileIoError::FailedPathConversion(canonical.to_string_lossy().into_owned())
+        })?
+        .to_string_lossy()
+        .into_owned();
+    let id = generate_path_id(&canonical);
+
+    Ok(Folder {
+        id,
+        name,
+        path: canonical,
+        children: Vec::new(),
     })
 }
 
@@ -55,6 +86,24 @@ mod tests {
 
         let err = new_file(dir.path()).unwrap_err();
         assert!(matches!(err, ChinuuFileIoError::NotAFile(_)));
+    }
+
+    #[test]
+    fn new_folder_reads_metadata_and_rejects_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes");
+        fs::create_dir(&path).unwrap();
+
+        let folder = new_folder(&path).unwrap();
+        assert_eq!(folder.path, fs::canonicalize(&path).unwrap());
+        assert_eq!(folder.name, "notes");
+        assert!(folder.children.is_empty());
+        assert_eq!(folder.id, generate_path_id(&folder.path));
+
+        let file_path = dir.path().join("note.md");
+        fs::write(&file_path, "hello").unwrap();
+        let err = new_folder(&file_path).unwrap_err();
+        assert!(matches!(err, ChinuuFileIoError::NotADirectory(_)));
     }
 
     #[test]
