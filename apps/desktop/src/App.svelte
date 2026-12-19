@@ -20,6 +20,7 @@
     moveNote,
     NOTE_COLORS,
     openDevtools,
+    openExternalUrl,
     openNote,
     renameFolder,
     renameNote,
@@ -275,6 +276,11 @@
         const path = resolveNoteDestination(url);
         if (path) void handleOpenPath(path);
       },
+      openWebLink: (url) => {
+        void openExternalUrl(url).catch((error: unknown) => {
+          errorMessage = `Could not open link: ${formatError(error)}`;
+        });
+      },
       openImage: (src) => {
         const path = resolveNoteDestination(src);
         if (path) void handleOpenPath(path);
@@ -299,6 +305,44 @@
       window.removeEventListener("resize", syncViewport);
       window.removeEventListener("blur", onWindowBlur);
       clearAutosaveTimer();
+    };
+  });
+
+  onMount(() => {
+    const handleLinkActivation = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.button !== 0 && event.button !== 1) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor || !anchor.closest(".editor-area")) return;
+      const href = anchor.getAttribute("href")?.trim();
+      if (!href) return;
+      if (/^(?:https?|mailto|tel):/i.test(href)) {
+        event.preventDefault();
+        event.stopPropagation();
+        void openExternalUrl(href).catch((error: unknown) => {
+          errorMessage = `Could not open link: ${formatError(error)}`;
+        });
+        return;
+      }
+      if (
+        href.startsWith("#") ||
+        /^(?:javascript|data|blob|asset):/i.test(href)
+      ) {
+        return;
+      }
+      const path = resolveNoteDestination(href);
+      if (!path) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void handleOpenPath(path);
+    };
+    document.addEventListener("click", handleLinkActivation);
+    document.addEventListener("auxclick", handleLinkActivation);
+    return () => {
+      document.removeEventListener("click", handleLinkActivation);
+      document.removeEventListener("auxclick", handleLinkActivation);
     };
   });
 

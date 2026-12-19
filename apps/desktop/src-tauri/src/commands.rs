@@ -55,6 +55,52 @@ pub fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn is_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control()) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), ChinuuErrorDto> {
+    let url = url.trim();
+    if !is_external_url(url) {
+        return Err(ChinuuErrorDto {
+            kind: "invalid".to_string(),
+            message: format!("unsupported external URL: {url}"),
+        });
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map_err(|err| ChinuuErrorDto {
+        kind: "io".to_string(),
+        message: format!("failed to open external URL: {err}"),
+    })?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn index_folder(root: String) -> Result<types::FsIndex, ChinuuErrorDto> {
     indexer::index(root).map_err(ChinuuErrorDto::from)
@@ -675,6 +721,17 @@ mod tests {
         assert_eq!(file.name, "photo.jpg");
         assert_eq!(file.path, fs::canonicalize(&image).unwrap());
         assert_eq!(file.size, 4);
+    }
+
+    #[test]
+    fn external_url_validation_accepts_browser_schemes() {
+        assert!(is_external_url("https://example.com/path?q=1"));
+        assert!(is_external_url("http://localhost:5173"));
+        assert!(is_external_url("mailto:test@example.com"));
+        assert!(is_external_url("tel:+123456789"));
+        assert!(!is_external_url("javascript:alert(1)"));
+        assert!(!is_external_url("file:///etc/passwd"));
+        assert!(!is_external_url(""));
     }
 
     #[test]

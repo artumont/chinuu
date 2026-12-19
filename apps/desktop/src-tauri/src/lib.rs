@@ -5,6 +5,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::open_devtools,
+            commands::open_external_url,
             commands::index_folder,
             commands::open_note,
             commands::file_metadata,
