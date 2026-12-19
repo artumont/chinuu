@@ -16,6 +16,7 @@
     gitNoRepo,
     gitLoading,
     onOpenFile,
+    onConfigureMetadata,
     onOpenPath,
     onStage,
     onUnstage,
@@ -44,6 +45,7 @@
     gitNoRepo: boolean;
     gitLoading: boolean;
     onOpenFile: (file: ChinuuFile) => void;
+    onConfigureMetadata: (path: string) => void;
     onOpenPath: (path: string) => void;
     onStage: (paths: string[]) => void | Promise<void>;
     onUnstage: (paths: string[]) => void | Promise<void>;
@@ -92,6 +94,7 @@
         return {
           node: folderTree,
           onOpenFile,
+          onConfigureMetadata,
           onNewNote,
           onCopy,
           onCreateFile,
@@ -117,6 +120,18 @@
           onConfirmDiscard,
           onCopy,
         };
+      case "manager":
+        return {
+          node: folderTree,
+          activeFilePath,
+          active: activePanelId === "manager",
+          onOpenFile,
+          onConfigureMetadata,
+          onNewNote,
+          onCopy,
+          onRefresh,
+          onError: onTreeError,
+        };
       default:
         return {};
     }
@@ -127,7 +142,7 @@
     if (
       target instanceof HTMLElement &&
       target.closest(
-        "button, input, textarea, select, a, [contenteditable='true'], .zone-tabs, .zone-resize-handle, .git-commit-form, .git-group-header, .tree-root-header",
+        ".file-manager, button, input, textarea, select, a, [contenteditable='true'], .zone-tabs, .zone-resize-handle, .git-commit-form, .git-group-header, .tree-root-header",
       )
     ) {
       return;
@@ -136,11 +151,13 @@
       {
         id: "refresh",
         label: "Refresh",
+        icon: "refresh",
         run: () => onRefresh(),
       },
       {
         id: "open-folder",
         label: "Open folder",
+        icon: "folder-open",
         run: () => onOpenFolder(),
       },
     ]);

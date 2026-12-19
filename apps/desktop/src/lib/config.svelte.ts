@@ -1,10 +1,41 @@
 import { builtinThemes } from "@chinuu/editor";
-import { createNote, openNote, saveNote } from "@chinuu/api";
+import {
+  createNote,
+  formatChord,
+  openNote,
+  parseLeader,
+  saveNote,
+  validateKeybindingOverride,
+  type KeybindingOverride,
+} from "@chinuu/api";
 
 export type ThemeSetting = keyof typeof builtinThemes;
 export type ViewModeSetting = "live" | "reading";
 export type SideZoneKey = "left" | "right";
 export type ConfigScope = "user" | "workspace";
+
+export const DEFAULT_KEYBINDING_LEADER = "\\";
+export const DEFAULT_KEYBINDING_TIMEOUT_MS = 1000;
+export const MIN_KEYBINDING_TIMEOUT_MS = 100;
+export const MAX_KEYBINDING_TIMEOUT_MS = 5000;
+
+export interface KeybindingsConfig {
+  leader: string;
+  timeoutMs: number;
+  bindings: Record<string, KeybindingOverride>;
+}
+
+export interface KeybindingsLayerConfig {
+  leader?: string;
+  timeoutMs?: number;
+  bindings?: Record<string, KeybindingOverride>;
+}
+
+export interface KeybindingsLayerSnapshot {
+  leader?: string;
+  timeoutMs?: number;
+  bindings: Record<string, KeybindingOverride>;
+}
 
 export const THEME_ORDER: readonly ThemeSetting[] = [
   "chinuuDark",
@@ -46,8 +77,10 @@ export interface ChinuuConfig {
     };
     confirmOnDelete: boolean;
     defaultNewNoteExtension: string;
+    pinned: string[];
   };
   layout: LayoutConfig;
+  keybindings: KeybindingsConfig;
   plugins: Record<string, unknown>;
 }
 
@@ -67,6 +100,7 @@ export interface ConfigLayer {
     };
     confirmOnDelete?: boolean;
     defaultNewNoteExtension?: string;
+    pinned?: string[];
   };
   layout?: {
     zones?: {
@@ -83,6 +117,7 @@ export interface ConfigLayer {
       right?: number;
     };
   };
+  keybindings?: KeybindingsLayerConfig;
   plugins?: Record<string, unknown>;
 }
 
@@ -94,7 +129,8 @@ export type ConfigLeafPath =
   | "editor.vimEnabled"
   | "files.autosave.enabled"
   | "files.confirmOnDelete"
-  | "files.defaultNewNoteExtension";
+  | "files.defaultNewNoteExtension"
+  | "files.pinned";
 
 export const WORKSPACE_CONFIG_FILENAME = ".chinuu-workspace";
 const USER_CONFIG_STORAGE_KEY = "chinuu.config.v1";
@@ -118,10 +154,11 @@ export function defaultConfig(): ChinuuConfig {
       },
       confirmOnDelete: true,
       defaultNewNoteExtension: "md",
+      pinned: [],
     },
     layout: {
       zones: {
-        left: ["files", "git"],
+        left: ["files", "git", "manager"],
         right: [],
       },
       hiddenPanels: {},
@@ -133,6 +170,11 @@ export function defaultConfig(): ChinuuConfig {
         left: 240,
         right: 240,
       },
+    },
+    keybindings: {
+      leader: DEFAULT_KEYBINDING_LEADER,
+      timeoutMs: DEFAULT_KEYBINDING_TIMEOUT_MS,
+      bindings: {},
     },
     plugins: {},
   };
@@ -228,13 +270,31 @@ function parseStringArray(
   return strings;
 }
 
+function normalizePinnedPaths(paths: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (const path of paths) {
+    const trimmed = path.trim();
+    if (trimmed.length === 0 || normalized.includes(trimmed)) continue;
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
 function parseConfigLayer(input: unknown): ParseResult {
   if (!isPlainObject(input)) {
     return fail("config", "expected a JSON object");
   }
   const topKeys = checkKeys(
     input,
-    ["appearance", "editor", "files", "layout", "plugins", "version"],
+    [
+      "appearance",
+      "editor",
+      "files",
+      "layout",
+      "keybindings",
+      "plugins",
+      "version",
+    ],
     "",
   );
   if (topKeys) return { ok: false, error: topKeys };
@@ -307,7 +367,7 @@ function parseConfigLayer(input: unknown): ParseResult {
     }
     const unknown = checkKeys(
       input.files,
-      ["autosave", "confirmOnDelete", "defaultNewNoteExtension"],
+      ["autosave", "confirmOnDelete", "defaultNewNoteExtension", "pinned"],
       "files",
     );
     if (unknown) return { ok: false, error: unknown };
@@ -342,6 +402,13 @@ function parseConfigLayer(input: unknown): ParseResult {
         return fail("files.defaultNewNoteExtension", "expected a string");
       }
       files.defaultNewNoteExtension = input.files.defaultNewNoteExtension;
+    }
+    if (input.files.pinned !== undefined) {
+      const parsedPinned = parseStringArray(input.files.pinned, "files.pinned");
+      if (typeof parsedPinned !== "object" || !Array.isArray(parsedPinned)) {
+        return parsedPinned;
+      }
+      files.pinned = normalizePinnedPaths(parsedPinned);
     }
     layer.files = files;
   }
@@ -454,6 +521,63 @@ function parseConfigLayer(input: unknown): ParseResult {
     layer.layout = layout;
   }
 
+  if (input.keybindings !== undefined) {
+    if (!isPlainObject(input.keybindings)) {
+      return fail("keybindings", "expected an object");
+    }
+    const unknown = checkKeys(
+      input.keybindings,
+      ["leader", "timeoutMs", "bindings"],
+      "keybindings",
+    );
+    if (unknown) return { ok: false, error: unknown };
+    const keybindings: NonNullable<ConfigLayer["keybindings"]> = {};
+    if (input.keybindings.leader !== undefined) {
+      if (typeof input.keybindings.leader !== "string") {
+        return fail("keybindings.leader", "expected a string");
+      }
+      try {
+        parseLeader(input.keybindings.leader);
+      } catch (error) {
+        return fail("keybindings.leader", formatConfigError(error));
+      }
+      keybindings.leader = input.keybindings.leader;
+    }
+    if (input.keybindings.timeoutMs !== undefined) {
+      const timeoutMs = input.keybindings.timeoutMs;
+      if (
+        typeof timeoutMs !== "number" ||
+        !Number.isFinite(timeoutMs) ||
+        timeoutMs < MIN_KEYBINDING_TIMEOUT_MS ||
+        timeoutMs > MAX_KEYBINDING_TIMEOUT_MS
+      ) {
+        return fail(
+          "keybindings.timeoutMs",
+          `expected a finite number between ${MIN_KEYBINDING_TIMEOUT_MS} and ${MAX_KEYBINDING_TIMEOUT_MS}`,
+        );
+      }
+      keybindings.timeoutMs = timeoutMs;
+    }
+    if (input.keybindings.bindings !== undefined) {
+      if (!isPlainObject(input.keybindings.bindings)) {
+        return fail("keybindings.bindings", "expected an object");
+      }
+      const bindings: Record<string, KeybindingOverride> = {};
+      for (const [id, raw] of Object.entries(input.keybindings.bindings)) {
+        if (id.length === 0) {
+          return fail("keybindings.bindings", "binding ids must not be empty");
+        }
+        const validation = validateKeybindingOverride(raw);
+        if (!validation.ok) {
+          return fail(`keybindings.bindings.${id}`, validation.error);
+        }
+        bindings[id] = validation.value;
+      }
+      keybindings.bindings = bindings;
+    }
+    layer.keybindings = keybindings;
+  }
+
   if (input.plugins !== undefined) {
     if (!isPlainObject(input.plugins)) {
       return fail("plugins", "expected an object");
@@ -544,6 +668,13 @@ let workspaceOperation = 0;
 export const config = $state<ChinuuConfig>(defaultConfig());
 /** Defaults plus user overrides, ignoring any workspace layer. */
 export const userConfig = $state<ChinuuConfig>(defaultConfig());
+export const keybindingLayerState = $state<{
+  user: KeybindingsLayerSnapshot;
+  workspace: KeybindingsLayerSnapshot;
+}>({
+  user: { bindings: {} },
+  workspace: { bindings: {} },
+});
 export const workspaceState = $state<{ root: string | null }>({ root: null });
 export const configErrorState = $state<{
   current: { id: number; message: string } | null;
@@ -556,7 +687,22 @@ function notifyConfigError(message: string): void {
   };
 }
 
+function snapshotKeybindingLayer(layer: ConfigLayer): KeybindingsLayerSnapshot {
+  const keybindings = layer.keybindings;
+  return {
+    ...(keybindings?.leader !== undefined
+      ? { leader: keybindings.leader }
+      : {}),
+    ...(keybindings?.timeoutMs !== undefined
+      ? { timeoutMs: keybindings.timeoutMs }
+      : {}),
+    bindings: cloneValue(keybindings?.bindings ?? {}),
+  };
+}
+
 function rebuildEffective(): void {
+  keybindingLayerState.user = snapshotKeybindingLayer(userLayer);
+  keybindingLayerState.workspace = snapshotKeybindingLayer(workspaceLayer);
   const nextUser = mergeConfigLayers(userLayer);
   const nextEffective = mergeConfigLayers(userLayer, workspaceLayer);
   assignConfig(userConfig, nextUser);
@@ -568,6 +714,7 @@ function assignConfig(target: ChinuuConfig, next: ChinuuConfig): void {
   target.editor = next.editor;
   target.files = next.files;
   target.layout = next.layout;
+  target.keybindings = next.keybindings;
   target.plugins = next.plugins;
 }
 
@@ -607,17 +754,162 @@ export function setConfigValue(
   persistUserLayer(userLayer);
 }
 
+export function getPinnedNotes(scope: ConfigScope): string[] {
+  const source = scope === "workspace" ? config : userConfig;
+  return [...source.files.pinned];
+}
+
+export function setPinnedNotes(
+  scope: ConfigScope,
+  paths: readonly string[],
+): void {
+  setConfigValue(scope, "files.pinned", normalizePinnedPaths(paths));
+}
+
+function mutateKeybindingLayer(
+  scope: ConfigScope,
+  mutate: (keybindings: KeybindingsLayerConfig) => void,
+): void {
+  if (scope === "workspace" && workspaceState.root === null) return;
+  const layer = scope === "workspace" ? workspaceLayer : userLayer;
+  const keybindings = layer.keybindings ?? {};
+  mutate(keybindings);
+  if (
+    keybindings.bindings !== undefined &&
+    Object.keys(keybindings.bindings).length === 0
+  ) {
+    delete keybindings.bindings;
+  }
+  if (Object.keys(keybindings).length === 0) delete layer.keybindings;
+  else layer.keybindings = keybindings;
+  rebuildEffective();
+  if (scope === "workspace") scheduleWorkspaceSave();
+  else persistUserLayer(userLayer);
+}
+
+export function setKeybindingLeader(scope: ConfigScope, leader: string): void {
+  const parsed = parseLeader(leader);
+  const canonical = formatChord(parsed);
+  mutateKeybindingLayer(scope, (keybindings) => {
+    keybindings.leader = canonical;
+  });
+}
+
+export function resetKeybindingLeader(scope: ConfigScope): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    delete keybindings.leader;
+  });
+}
+
+export function setKeybindingTimeoutMs(
+  scope: ConfigScope,
+  timeoutMs: number,
+): void {
+  if (
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs < MIN_KEYBINDING_TIMEOUT_MS ||
+    timeoutMs > MAX_KEYBINDING_TIMEOUT_MS
+  ) {
+    throw new Error(
+      `Keybinding timeout must be between ${MIN_KEYBINDING_TIMEOUT_MS} and ${MAX_KEYBINDING_TIMEOUT_MS}`,
+    );
+  }
+  mutateKeybindingLayer(scope, (keybindings) => {
+    keybindings.timeoutMs = timeoutMs;
+  });
+}
+
+export function resetKeybindingTimeoutMs(scope: ConfigScope): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    delete keybindings.timeoutMs;
+  });
+}
+
+export function setKeybindingOverride(
+  scope: ConfigScope,
+  bindingId: string,
+  override: KeybindingOverride,
+): void {
+  const validation = validateKeybindingOverride(override);
+  if (!validation.ok) throw new Error(validation.error);
+  mutateKeybindingLayer(scope, (keybindings) => {
+    const bindings = (keybindings.bindings ??= {});
+    bindings[bindingId] = validation.value;
+  });
+}
+
+export function updateKeybindingOverride(
+  scope: ConfigScope,
+  bindingId: string,
+  patch: KeybindingOverride,
+): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    const bindings = (keybindings.bindings ??= {});
+    const existing = bindings[bindingId] ?? {};
+    const validation = validateKeybindingOverride({ ...existing, ...patch });
+    if (!validation.ok) throw new Error(validation.error);
+    bindings[bindingId] = validation.value;
+  });
+}
+
+export function setKeybindingKeys(
+  scope: ConfigScope,
+  bindingId: string,
+  keys: string,
+): void {
+  updateKeybindingOverride(scope, bindingId, { keys });
+}
+
+export function setKeybindingEnabled(
+  scope: ConfigScope,
+  bindingId: string,
+  enabled: boolean,
+): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    const bindings = (keybindings.bindings ??= {});
+    const existing = bindings[bindingId] ?? {};
+    if (enabled) {
+      const next = { ...existing };
+      delete next.enabled;
+      if (Object.keys(next).length === 0) delete bindings[bindingId];
+      else bindings[bindingId] = next;
+      return;
+    }
+    const validation = validateKeybindingOverride({
+      ...existing,
+      enabled: false,
+    });
+    if (!validation.ok) throw new Error(validation.error);
+    bindings[bindingId] = validation.value;
+  });
+}
+
+export function removeKeybindingOverride(
+  scope: ConfigScope,
+  bindingId: string,
+): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    if (keybindings.bindings !== undefined) {
+      delete keybindings.bindings[bindingId];
+    }
+  });
+}
+
+export function clearKeybindingOverrides(scope: ConfigScope): void {
+  mutateKeybindingLayer(scope, (keybindings) => {
+    delete keybindings.bindings;
+  });
+}
+
 export function persistLayoutConfig(layoutConfig: LayoutConfig): void {
   const snapshot = cloneValue(layoutConfig);
+  userLayer.layout = cloneValue(snapshot);
   if (workspaceState.root !== null) {
     workspaceLayer.layout = snapshot;
-    rebuildEffective();
-    scheduleWorkspaceSave();
-    return;
   }
-  userLayer.layout = snapshot;
   rebuildEffective();
   persistUserLayer(userLayer);
+  if (workspaceState.root !== null) scheduleWorkspaceSave();
 }
 
 export function workspaceConfigPath(root: string): string {
