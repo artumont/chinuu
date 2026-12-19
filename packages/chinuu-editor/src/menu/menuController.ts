@@ -20,7 +20,11 @@ export class MenuController {
   private readonly items = new Map<string, MenuItem>();
   private readonly rows = new Map<string, HTMLElement>();
   private readonly panels = new Map<string, HTMLElement>();
+  private readonly sectionItems = new Map<string, readonly MenuItem[]>();
   private openSection: string | null = null;
+  private activeRowIndex = -1;
+  private activeItemIndex = -1;
+  private listening = false;
 
   /**
    * `mousedown` rather than `click`, and preventDefault so the editor never loses
@@ -51,6 +55,57 @@ export class MenuController {
       `.${CLASS.menuRow}`,
     );
     if (row?.dataset.section) this.showSection(row.dataset.section);
+  };
+
+  /**
+   * Keyboard contract shared with the application menus: Escape closes,
+   * up/down (and j/k) move the selection, Enter activates or opens a row, and
+   * Ctrl+W is swallowed so the editor/vim never sees it while the menu is open.
+   * Listening on window in the capture phase beats CodeMirror's keymap.
+   */
+  private readonly onKeydown = (event: KeyboardEvent): void => {
+    if (this.element.hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.hide();
+      return;
+    }
+    if (
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "w"
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const { key } = event;
+    if (key === "ArrowDown" || key === "j") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.moveActive(1);
+      return;
+    }
+    if (key === "ArrowUp" || key === "k") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.moveActive(-1);
+      return;
+    }
+    if (key === "Enter" || key === "ArrowRight") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.enterActive(key === "ArrowRight");
+      return;
+    }
+    if (key === "ArrowLeft" && this.openSection !== null) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.closeSections(true);
+    }
   };
 
   constructor(
@@ -147,17 +202,97 @@ export class MenuController {
     }
 
     this.panels.set(section.id, panel);
+    this.sectionItems.set(section.id, section.items);
     return panel;
   }
 
-  private showSection(id: string): void {
-    for (const [key, panel] of this.panels) panel.hidden = key !== id;
-    for (const [key, row] of this.rows) {
-      const active = key === id;
-      row.setAttribute("aria-expanded", String(active));
-      row.classList.toggle(CLASS.menuRowActive, active);
+  private rowIds(): string[] {
+    return [...this.rows.keys()];
+  }
+
+  private setActiveRow(index: number): void {
+    this.activeRowIndex = index;
+    const ids = this.rowIds();
+    for (let i = 0; i < ids.length; i += 1) {
+      const row = this.rows.get(ids[i]);
+      row?.classList.toggle(CLASS.menuRowActive, i === index);
     }
+  }
+
+  private setActiveItem(index: number): void {
+    this.activeItemIndex = index;
+    const panel = this.openSection ? this.panels.get(this.openSection) : null;
+    panel
+      ?.querySelectorAll<HTMLElement>(`.${CLASS.menuItem}`)
+      .forEach((item, i) => {
+        item.classList.toggle(CLASS.menuItemActive, i === index);
+      });
+  }
+
+  private clearActiveItems(): void {
+    for (const panel of this.panels.values()) {
+      for (const item of panel.querySelectorAll<HTMLElement>(
+        `.${CLASS.menuItem}`,
+      )) {
+        item.classList.remove(CLASS.menuItemActive);
+      }
+    }
+    this.activeItemIndex = -1;
+  }
+
+  private moveActive(delta: 1 | -1): void {
+    if (this.openSection !== null) {
+      const items = this.sectionItems.get(this.openSection) ?? [];
+      if (items.length === 0) return;
+      const current = this.activeItemIndex;
+      const next =
+        current < 0
+          ? delta > 0
+            ? 0
+            : items.length - 1
+          : (current + delta + items.length) % items.length;
+      this.setActiveItem(next);
+      return;
+    }
+    const ids = this.rowIds();
+    if (ids.length === 0) return;
+    const current = this.activeRowIndex;
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : ids.length - 1
+        : (current + delta + ids.length) % ids.length;
+    this.setActiveRow(next);
+  }
+
+  private enterActive(arrow: boolean): void {
+    if (this.openSection !== null) {
+      if (arrow) return;
+      const items = this.sectionItems.get(this.openSection) ?? [];
+      const index = this.activeItemIndex >= 0 ? this.activeItemIndex : 0;
+      const item = items[index];
+      if (item) this.activate(item.id);
+      return;
+    }
+    const ids = this.rowIds();
+    if (ids.length === 0) return;
+    const id = ids[this.activeRowIndex >= 0 ? this.activeRowIndex : 0];
+    if (id) this.showSection(id, true);
+  }
+
+  private showSection(id: string, selectFirst = false): void {
+    for (const [key, panel] of this.panels) panel.hidden = key !== id;
+    const rowIndex = this.rowIds().indexOf(id);
+    this.setActiveRow(rowIndex);
+    for (const [key, row] of this.rows) {
+      row.setAttribute("aria-expanded", String(key === id));
+    }
+    this.clearActiveItems();
     this.openSection = id;
+    if (selectFirst && (this.sectionItems.get(id)?.length ?? 0) > 0) {
+      this.setActiveItem(0);
+    }
     this.positionPanel(id);
   }
 
@@ -166,13 +301,14 @@ export class MenuController {
     else this.showSection(id);
   }
 
-  private closeSections(): void {
+  private closeSections(keepRow = false): void {
     for (const panel of this.panels.values()) panel.hidden = true;
     for (const row of this.rows.values()) {
       row.setAttribute("aria-expanded", "false");
-      row.classList.remove(CLASS.menuRowActive);
     }
+    this.clearActiveItems();
     this.openSection = null;
+    this.setActiveRow(keepRow ? this.activeRowIndex : -1);
   }
 
   /** Prefers the right of the row, flipping left when it would overflow. */
@@ -222,14 +358,29 @@ export class MenuController {
 
     // Any open flyout belonged to the previous position.
     this.closeSections();
+    this.attachKeydown();
+  }
+
+  private attachKeydown(): void {
+    if (this.listening) return;
+    window.addEventListener("keydown", this.onKeydown, { capture: true });
+    this.listening = true;
+  }
+
+  private detachKeydown(): void {
+    if (!this.listening) return;
+    window.removeEventListener("keydown", this.onKeydown, { capture: true });
+    this.listening = false;
   }
 
   hide = (): void => {
     this.element.hidden = true;
+    this.detachKeydown();
     this.closeSections();
   };
 
   destroy(): void {
+    this.detachKeydown();
     window.removeEventListener("resize", this.hide);
     this.view.dom.removeEventListener("scroll", this.hide, true);
     document.removeEventListener("scroll", this.hide, true);

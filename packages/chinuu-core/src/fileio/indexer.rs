@@ -150,6 +150,7 @@ mod tests {
         fs::write(root.join("a.md"), "a").unwrap();
         fs::write(root.join("ignored.md"), "x").unwrap();
         fs::write(root.join(".hidden.md"), "x").unwrap();
+        fs::write(root.join(".chinuu-workspace"), "{}").unwrap();
         fs::write(root.join("nested/c.md"), "c").unwrap();
         fs::write(root.join("nested/deep/d.md"), "d").unwrap();
 
@@ -166,6 +167,7 @@ mod tests {
         assert!(names.contains(&("deep".into(), false)));
         assert!(!names.iter().any(|(name, _)| name == "ignored.md"));
         assert!(!names.iter().any(|(name, _)| name == ".hidden.md"));
+        assert!(!names.iter().any(|(name, _)| name == ".chinuu-workspace"));
 
         let root_id = generate_path_id(&canonical_root);
         let FsNode::Folder(root_folder) = first.flat_index.get(&root_id).unwrap() else {

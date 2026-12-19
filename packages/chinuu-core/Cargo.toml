@@ -7,6 +7,7 @@ edition = "2021"
 ignore = "0.4.33"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.21"
+trash = "5.4.2"
 uuid = { version = "1.11", features = ["macro-diagnostics", "v5"] }
 
 [dev-dependencies]

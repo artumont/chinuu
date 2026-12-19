@@ -18,18 +18,21 @@ import { v } from "./tokens.ts";
  * `.gen .cm-md-reading …` and silently matches nothing.
  */
 export const featureStyles = EditorView.theme({
-  // Task list checkboxes. `accentColor` is what actually tints a checkbox, and
-  // reusing the link colour keeps one less token to theme.
+  // Task list checkboxes. `accentColor` is what actually tints a checkbox:
+  // unfinished tasks use `taskTodo`, checked ones switch to `taskDone`.
   [`.${CLASS.taskCheckbox}`]: {
     width: "1em",
     height: "1em",
     marginRight: "0.4em",
     verticalAlign: "-0.12em",
-    accentColor: v("link"),
+    accentColor: v("taskTodo"),
     cursor: "pointer",
   },
+  [`.${CLASS.taskCheckbox}:checked`]: {
+    accentColor: v("taskDone"),
+  },
   [`.${CLASS.taskDone}`]: {
-    color: v("mark"),
+    color: v("taskDone"),
     textDecoration: "line-through",
   },
 

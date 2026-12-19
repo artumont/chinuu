@@ -4,6 +4,7 @@ import { getCM } from "@replit/codemirror-vim";
 export interface VimState {
   readonly mode?: string;
   readonly insertMode?: boolean;
+  readonly visualMode?: boolean;
 }
 
 /**

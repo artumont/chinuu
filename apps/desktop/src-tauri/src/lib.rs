@@ -11,6 +11,16 @@ pub fn run() {
             commands::delete_note,
             commands::move_note,
             commands::copy_note,
+            commands::rename_note,
+            commands::create_folder,
+            commands::rename_folder,
+            commands::trash_path,
+            commands::delete_permanently,
+            commands::git_status,
+            commands::stage_paths,
+            commands::unstage_paths,
+            commands::discard_changes,
+            commands::commit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running chinuu");

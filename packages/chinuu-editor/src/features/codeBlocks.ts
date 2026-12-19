@@ -1,4 +1,8 @@
-import { LanguageDescription } from "@codemirror/language";
+import {
+  LanguageDescription,
+  LanguageSupport,
+  StreamLanguage,
+} from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { CLASS } from "../core/classes.ts";
@@ -22,9 +26,34 @@ import type { EditorFeature } from "./types.ts";
  * would add a second scroll container and a second focus target for no gain.
  */
 
+/**
+ * Mermaid is drawn by the `mermaid` feature rather than syntax-highlighted, but
+ * the fence still needs a language entry: the picker lists it so choosing it
+ * writes `mermaid` into the info string, and the nested parser resolves it
+ * without attempting highlighting.
+ */
+const mermaidLanguage = LanguageDescription.of({
+  name: "Mermaid",
+  alias: ["mermaid"],
+  support: new LanguageSupport(
+    StreamLanguage.define<null>({
+      startState: () => null,
+      token(stream) {
+        stream.skipToEnd();
+        return null;
+      },
+    }),
+  ),
+});
+
+const fenceLanguages: readonly LanguageDescription[] = [
+  ...languages,
+  mermaidLanguage,
+];
+
 /** Sorted once: ~100 entries, and the browser's type-ahead covers the rest. */
-const choices: readonly LanguageDescription[] = [...languages].sort((a, b) =>
-  a.name.localeCompare(b.name),
+const choices: readonly LanguageDescription[] = [...fenceLanguages].sort(
+  (a, b) => a.name.localeCompare(b.name),
 );
 
 /**
@@ -213,7 +242,7 @@ const languagePicks = EditorView.domEventHandlers({
 
 export const codeBlocksFeature: EditorFeature = {
   id: "code-blocks",
-  codeLanguages: languages,
+  codeLanguages: fenceLanguages,
   rules: [pickerRule, lineNumbersRule],
   extensions: [languagePicks],
 };

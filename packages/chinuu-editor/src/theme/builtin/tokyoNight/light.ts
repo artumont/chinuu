@@ -32,13 +32,22 @@ export const tokyoNightLight: ChinuuTheme = {
   selection: "#acb0bf40", // editor.selectionBackground
   activeLine: "#dcdee3", // editor.lineHighlightBackground
   mark: "#888b94", // `comment` token colour
-  headingMuted: "#707280", // panelTitle.inactiveForeground
+  // Same heading roles as Storm adapted to the light surface: blue, purple,
+  // cyan-teal. h4–h6 are darkened from panelTitle.inactiveForeground so the
+  // label-weight levels hold contrast on `background`.
+  heading1: "#2959aa", // charts.blue
+  heading2: "#7b43ba", // storage.modifier purple
+  heading3: "#006c86", // support.function cyan-teal
+  headingMuted: "#5f6273",
   link: "#2959aa", // charts.blue / button.background see note above
   strikethrough: "#707280", // panelTitle.inactiveForeground
   quoteText: "#707280",
   quoteBorder: "#c1c2c7", // panel.border
+  taskTodo: "#2959aa", // charts.blue
+  taskDone: "#33635c", // charts.green
   codeBackground: "#d6d8df", // editorWidget.background
   codeForeground: "#343b59", // editor.foreground
+  inlineCodeForeground: "#005a70", // darker charts.cyan for the chip surface
   inlineCodeBackground: "#d6d8df",
   inlineCodeBorder: "#c1c2c7",
   tableBackground: "#d6d8df",
@@ -58,4 +67,20 @@ export const tokyoNightLight: ChinuuTheme = {
   menuBackground: "#d6d8df", // editorWidget.background
   menuBorder: "#c1c2c7", // panel.border
   menuHighlight: "#c1c2c7", // panel.border
+  mermaid: {
+    base: "base",
+    variables: {
+      background: "#e6e7ed",
+      // 10% of the storm blue over the raised surface, not the raw accent.
+      primaryColor: "#c5cbda",
+      primaryTextColor: "#343b59",
+      primaryBorderColor: "#4c6fa9", // desaturated storm blue at 48% lightness
+      lineColor: "#5f6273", // headingMuted
+      secondaryColor: "#dbdce3", // muted foreground at 8% over background
+      tertiaryColor: "#d6d7de", // muted foreground at 12% over background
+      noteBkgColor: "#d6d8df", // tableBackground
+      noteTextColor: "#363c4d", // tableForeground
+      noteBorderColor: "#c1c2c7", // menuBorder
+    },
+  },
 };

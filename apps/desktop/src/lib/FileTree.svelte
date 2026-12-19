@@ -1,57 +1,740 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { ChinuuFile } from "@chinuu/api";
+  import FileIcon from "../icons/FileIcon.svelte";
+  import { openContextMenu } from "./contextMenu.svelte.ts";
+  import TreeNameInput from "./TreeNameInput.svelte";
+  import {
+    iconChevronDown,
+    iconChevronRight,
+    iconFolder,
+    iconFolderOpen,
+  } from "../icons/ui";
   import type { FolderTree } from "./tree";
 
-  let {
+  const EXPANDED_STORAGE_PREFIX = "chinuu.expandedFolders:";
+
+  function expandedStorageKey(rootPath: string): string {
+    return `${EXPANDED_STORAGE_PREFIX}${rootPath}`;
+  }
+
+  function collectFolderPaths(tree: FolderTree): string[] {
+    const paths: string[] = [];
+    function visit(current: FolderTree) {
+      for (const folder of current.folders) {
+        paths.push(folder.folder.path);
+        visit(folder);
+      }
+    }
+    visit(tree);
+    return paths;
+  }
+
+  function loadExpandedFolders(
+    rootPath: string,
+    tree: FolderTree,
+  ): Record<string, boolean> {
+    const expanded: Record<string, boolean> = {};
+    const existingPaths = collectFolderPaths(tree);
+    try {
+      const raw = localStorage.getItem(expandedStorageKey(rootPath));
+      if (!raw) return expanded;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return expanded;
+      for (const path of parsed) {
+        if (typeof path === "string" && existingPaths.includes(path)) {
+          expanded[path] = true;
+        }
+      }
+    } catch {
+      // localStorage unavailable or corrupt; folders stay collapsed.
+    }
+    return expanded;
+  }
+
+  function persistExpandedFolders(
+    rootPath: string,
+    expanded: Record<string, boolean>,
+    tree: FolderTree,
+  ) {
+    const existingPaths = collectFolderPaths(tree);
+    for (const path of Object.keys(expanded)) {
+      if (!existingPaths.includes(path)) delete expanded[path];
+    }
+    try {
+      const paths = Object.keys(expanded).filter((path) => expanded[path]);
+      localStorage.setItem(expandedStorageKey(rootPath), JSON.stringify(paths));
+    } catch {
+      // localStorage unavailable; folding still works for this session.
+    }
+  }
+
+  function isSingleNormalName(name: string): boolean {
+    if (name.length === 0 || name === "." || name === "..") return false;
+    if (name.includes("/") || name.includes("\\") || name.includes("\0")) {
+      return false;
+    }
+    for (let index = 0; index < name.length; index += 1) {
+      const code = name.charCodeAt(index);
+      if (code < 0x20 || code === 0x7f) return false;
+    }
+    return true;
+  }
+
+  function isSameOrWithin(path: string, target: string): boolean {
+    return (
+      path === target ||
+      path.startsWith(`${target}/`) ||
+      path.startsWith(`${target}\\`)
+    );
+  }
+
+  const {
     node,
-    selectedPath,
     onOpenFile,
+    onNewNote,
+    onCopy,
+    onCreateFile,
+    onCreateFolder,
+    onRename,
+    onTrash,
+    onDeletePermanently,
+    onPaste,
+    onError,
+    onRefresh,
   }: {
     node: FolderTree;
-    selectedPath: string | null;
     onOpenFile: (file: ChinuuFile) => void;
+    onNewNote: (dir: string) => void | Promise<void>;
+    onCopy: (text: string, label: string) => void;
+    onCreateFile: (dir: string, name: string) => Promise<string | null>;
+    onCreateFolder: (dir: string, name: string) => Promise<string | null>;
+    onRename: (
+      path: string,
+      isFolder: boolean,
+      newName: string,
+    ) => Promise<string | null>;
+    onTrash: (path: string, isFolder: boolean) => Promise<boolean>;
+    onDeletePermanently: (path: string, isFolder: boolean) => Promise<boolean>;
+    onPaste: (
+      mode: "copy" | "cut",
+      sourcePath: string,
+      destDir: string,
+    ) => Promise<string | null>;
+    onError: (message: string) => void;
+    onRefresh: () => void | Promise<void>;
   } = $props();
+
+  type TreeRow =
+    | {
+        kind: "folder";
+        path: string;
+        name: string;
+        depth: number;
+        expanded: boolean;
+      }
+    | {
+        kind: "file";
+        path: string;
+        parentPath: string;
+        name: string;
+        depth: number;
+        file: ChinuuFile;
+      };
+
+  type TreeEditing =
+    | { kind: "create"; dir: string; initialValue: string }
+    | { kind: "create-folder"; dir: string; initialValue: string }
+    | {
+        kind: "rename";
+        path: string;
+        isFolder: boolean;
+        initialValue: string;
+      };
+
+  type ClipboardMark = {
+    mode: "copy" | "cut";
+    path: string;
+    name: string;
+  };
+
+  const TREE_HELP: readonly { keys: string; action: string }[] = [
+    { keys: "j / ArrowDown", action: "Select next entry" },
+    { keys: "k / ArrowUp", action: "Select previous entry" },
+    { keys: "gg / G", action: "Select first / last entry" },
+    { keys: "Enter", action: "Open file or toggle folder" },
+    { keys: "h / l", action: "Collapse / expand selected folder" },
+    { keys: "a", action: "New file (end with / for a folder)" },
+    { keys: "A", action: "New folder" },
+    { keys: "r", action: "Rename selected file or folder" },
+    { keys: "d", action: "Move selected entry to trash" },
+    { keys: "D", action: "Delete selected entry permanently" },
+    { keys: "c / x", action: "Mark file to copy / cut" },
+    { keys: "p", action: "Paste into selected folder or file parent" },
+    { keys: "y / Y", action: "Yank file name / absolute path" },
+    { keys: "R", action: "Refresh folder" },
+    { keys: "z / Z", action: "Collapse / expand all folders" },
+    { keys: "?", action: "Show this help" },
+    { keys: "Esc", action: "Cancel input or close help" },
+  ];
+
+  let expanded = $state<Record<string, boolean>>({});
+  let selectionIndex = $state(0);
+  let container = $state<HTMLDivElement | null>(null);
+  let lastRootPath: string | null = null;
+  let editing = $state<TreeEditing | null>(null);
+  let clipboardMark = $state<ClipboardMark | null>(null);
+  let helpOpen = $state(false);
+  let pendingSelectPath = $state<string | null>(null);
+
+  const rows = $derived(flattenRows(node, expanded));
+
+  $effect(() => {
+    const rootPath = node.folder.path;
+    if (rootPath === lastRootPath) return;
+    lastRootPath = rootPath;
+    expanded = loadExpandedFolders(rootPath, node);
+    selectionIndex = 0;
+    editing = null;
+    clipboardMark = null;
+    helpOpen = false;
+    pendingSelectPath = null;
+  });
+
+  $effect(() => {
+    const maxIndex = Math.max(0, rows.length - 1);
+    if (selectionIndex > maxIndex) {
+      selectionIndex = maxIndex;
+    }
+  });
+
+  $effect(() => {
+    const target = pendingSelectPath;
+    if (target === null) return;
+    const index = rows.findIndex((row) => row.path === target);
+    if (index === -1) return;
+    selectionIndex = index;
+    pendingSelectPath = null;
+    container?.focus();
+  });
 
   function formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
+
+  function flattenRows(
+    tree: FolderTree,
+    expandedFolders: Record<string, boolean>,
+  ): TreeRow[] {
+    const result: TreeRow[] = [];
+
+    function visit(current: FolderTree, depth: number) {
+      for (const folder of current.folders) {
+        const isExpanded = expandedFolders[folder.folder.path] === true;
+        result.push({
+          kind: "folder",
+          path: folder.folder.path,
+          name: folder.folder.name,
+          depth,
+          expanded: isExpanded,
+        });
+        if (isExpanded) visit(folder, depth + 1);
+      }
+      for (const file of current.files) {
+        result.push({
+          kind: "file",
+          path: file.path,
+          parentPath: current.folder.path,
+          name: file.name,
+          depth,
+          file,
+        });
+      }
+    }
+
+    visit(tree, 0);
+    return result;
+  }
+
+  function toggleFolder(path: string) {
+    expanded[path] = !expanded[path];
+    persistExpandedFolders(node.folder.path, expanded, node);
+  }
+
+  function setAllExpanded(value: boolean) {
+    const next: Record<string, boolean> = {};
+    if (value) {
+      for (const path of collectFolderPaths(node)) next[path] = true;
+    }
+    expanded = next;
+    persistExpandedFolders(node.folder.path, expanded, node);
+  }
+
+  function expandFolder(path: string) {
+    if (path === node.folder.path) return;
+    expanded[path] = true;
+    persistExpandedFolders(node.folder.path, expanded, node);
+  }
+
+  function closeEditing() {
+    editing = null;
+    void tick().then(() => {
+      if (!editing) container?.focus();
+    });
+  }
+
+  function cancelEditing() {
+    closeEditing();
+  }
+
+  function closeHelp() {
+    helpOpen = false;
+    void tick().then(() => container?.focus());
+  }
+
+  function selectedRow(): TreeRow | undefined {
+    return rows[selectionIndex];
+  }
+
+  function creationDir(): string {
+    const row = selectedRow();
+    if (!row) return node.folder.path;
+    return row.kind === "folder" ? row.path : row.parentPath;
+  }
+
+  function openCreate(forceFolder: boolean) {
+    editing = {
+      kind: forceFolder ? "create-folder" : "create",
+      dir: creationDir(),
+      initialValue: "",
+    };
+  }
+
+  function openRename() {
+    const row = selectedRow();
+    if (!row) return;
+    if (row.path === node.folder.path) {
+      onError("Cannot rename the workspace root");
+      return;
+    }
+    editing = {
+      kind: "rename",
+      path: row.path,
+      isFolder: row.kind === "folder",
+      initialValue: row.name,
+    };
+  }
+
+  function parseCreateName(
+    raw: string,
+    forceFolder: boolean,
+  ): { name: string; folder: boolean } | null {
+    const trimmed = raw.trim();
+    let folder = forceFolder;
+    let name = trimmed;
+    if (name.endsWith("/")) {
+      folder = true;
+      name = name.slice(0, -1);
+    }
+    if (!isSingleNormalName(name)) return null;
+    return { name, folder };
+  }
+
+  async function submitEditing(raw: string) {
+    const current = editing;
+    if (!current) return;
+    if (current.kind === "rename") {
+      const name = raw.trim();
+      if (!isSingleNormalName(name)) {
+        onError("Invalid name: enter a single file or folder name");
+        return;
+      }
+      const root = node.folder.path;
+      const renamedPath = await onRename(current.path, current.isFolder, name);
+      if (node.folder.path !== root || !renamedPath) return;
+      if (clipboardMark && isSameOrWithin(clipboardMark.path, current.path)) {
+        clipboardMark = null;
+      }
+      closeEditing();
+      pendingSelectPath = renamedPath;
+      return;
+    }
+
+    const parsed = parseCreateName(raw, current.kind === "create-folder");
+    if (!parsed) {
+      onError("Invalid name: enter a single file or folder name");
+      return;
+    }
+    const root = node.folder.path;
+    const createdPath = parsed.folder
+      ? await onCreateFolder(current.dir, parsed.name)
+      : await onCreateFile(current.dir, parsed.name);
+    if (node.folder.path !== root || !createdPath) return;
+    closeEditing();
+    expandFolder(current.dir);
+    pendingSelectPath = createdPath;
+  }
+
+  function markSelected(mode: "copy" | "cut") {
+    const row = selectedRow();
+    if (!row || row.kind !== "file") return;
+    clipboardMark = { mode, path: row.path, name: row.name };
+  }
+
+  async function pasteMarked() {
+    const mark = clipboardMark;
+    if (!mark) return;
+    clipboardMark = null;
+    const row = selectedRow();
+    const destDir = row
+      ? row.kind === "folder"
+        ? row.path
+        : row.parentPath
+      : node.folder.path;
+    const root = node.folder.path;
+    const pastedPath = await onPaste(mark.mode, mark.path, destDir);
+    if (node.folder.path !== root || !pastedPath) return;
+    expandFolder(destDir);
+    pendingSelectPath = pastedPath;
+  }
+
+  async function trashSelected() {
+    const row = selectedRow();
+    if (!row) return;
+    if (row.path === node.folder.path) {
+      onError("Cannot delete the workspace root");
+      return;
+    }
+    const root = node.folder.path;
+    const ok = await onTrash(row.path, row.kind === "folder");
+    if (node.folder.path !== root) return;
+    if (ok && clipboardMark && isSameOrWithin(clipboardMark.path, row.path)) {
+      clipboardMark = null;
+    }
+    void tick().then(() => container?.focus());
+  }
+
+  async function deleteSelectedPermanently() {
+    const row = selectedRow();
+    if (!row) return;
+    if (row.path === node.folder.path) {
+      onError("Cannot delete the workspace root");
+      return;
+    }
+    const root = node.folder.path;
+    const ok = await onDeletePermanently(row.path, row.kind === "folder");
+    if (node.folder.path !== root) return;
+    if (ok && clipboardMark && isSameOrWithin(clipboardMark.path, row.path)) {
+      clipboardMark = null;
+    }
+    void tick().then(() => container?.focus());
+  }
+
+  function yank(absolute: boolean) {
+    const row = selectedRow();
+    if (!row) return;
+    onCopy(absolute ? row.path : row.name, absolute ? "path" : "name");
+  }
+
+  export function handleKey(event: KeyboardEvent): boolean {
+    if (helpOpen) {
+      if (!event.repeat && (event.key === "Escape" || event.key === "?")) {
+        event.preventDefault();
+        closeHelp();
+      }
+      return true;
+    }
+    if (editing) {
+      if (!event.repeat && event.key === "Escape") cancelEditing();
+      return true;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    const { key } = event;
+    const claimed =
+      key === "a" ||
+      key === "A" ||
+      key === "r" ||
+      key === "d" ||
+      key === "D" ||
+      key === "c" ||
+      key === "x" ||
+      key === "p" ||
+      key === "y" ||
+      key === "Y" ||
+      key === "R" ||
+      key === "z" ||
+      key === "Z" ||
+      key === "?";
+    if (!claimed) return false;
+    if (event.repeat) return true;
+    switch (key) {
+      case "a":
+        openCreate(false);
+        return true;
+      case "A":
+        openCreate(true);
+        return true;
+      case "r":
+        openRename();
+        return true;
+      case "d":
+        void trashSelected();
+        return true;
+      case "D":
+        void deleteSelectedPermanently();
+        return true;
+      case "c":
+        markSelected("copy");
+        return true;
+      case "x":
+        markSelected("cut");
+        return true;
+      case "p":
+        void pasteMarked();
+        return true;
+      case "y":
+        yank(false);
+        return true;
+      case "Y":
+        yank(true);
+        return true;
+      case "R":
+        void onRefresh();
+        return true;
+      case "z":
+        setAllExpanded(false);
+        return true;
+      case "Z":
+        setAllExpanded(true);
+        return true;
+      case "?":
+        helpOpen = true;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  export function startNewNote() {
+    openCreate(false);
+  }
+
+  export function showHelp() {
+    helpOpen = true;
+  }
+
+  export function focus() {
+    container?.focus();
+  }
+
+  export function select(index: number) {
+    if (rows.length === 0) {
+      selectionIndex = 0;
+      return;
+    }
+    selectionIndex = Math.min(Math.max(index, 0), rows.length - 1);
+  }
+
+  export function selectNext() {
+    select(selectionIndex + 1);
+  }
+
+  export function selectPrevious() {
+    select(selectionIndex - 1);
+  }
+
+  export function selectFirst() {
+    select(0);
+  }
+
+  export function selectLast() {
+    select(rows.length - 1);
+  }
+
+  export function enterSelection() {
+    const row = rows[selectionIndex];
+    if (!row) return;
+    if (row.kind === "folder") {
+      toggleFolder(row.path);
+    } else {
+      onOpenFile(row.file);
+    }
+  }
+
+  export function collapseSelection() {
+    const row = rows[selectionIndex];
+    if (row?.kind === "folder") {
+      expanded[row.path] = false;
+      persistExpandedFolders(node.folder.path, expanded, node);
+    }
+  }
+
+  export function expandSelection() {
+    const row = rows[selectionIndex];
+    if (row?.kind === "folder") {
+      expanded[row.path] = true;
+      persistExpandedFolders(node.folder.path, expanded, node);
+    }
+  }
+
+  function handleRowContextMenu(event: MouseEvent, row: TreeRow) {
+    if (row.kind === "file") {
+      openContextMenu(event, [
+        {
+          id: "open",
+          label: "Open",
+          run: () => onOpenFile(row.file),
+        },
+        {
+          id: "new-note-in-folder",
+          label: "New note in this folder",
+          run: () => onNewNote(row.parentPath),
+        },
+        {
+          id: "copy-path",
+          label: "Copy path",
+          run: () => onCopy(row.path, "path"),
+        },
+        {
+          id: "copy-name",
+          label: "Copy name",
+          run: () => onCopy(row.name, "name"),
+        },
+      ]);
+      return;
+    }
+    openContextMenu(event, [
+      {
+        id: "new-note-here",
+        label: "New note here",
+        run: () => onNewNote(row.path),
+      },
+      {
+        id: "copy-path",
+        label: "Copy path",
+        run: () => onCopy(row.path, "path"),
+      },
+    ]);
+  }
+
+  function handleRowClick(index: number, row: TreeRow) {
+    select(index);
+    if (row.kind === "folder") {
+      toggleFolder(row.path);
+    } else {
+      onOpenFile(row.file);
+    }
+    container?.focus();
+  }
 </script>
 
-{#snippet folderNode(folder: FolderTree)}
-  <details class="tree-folder" open>
-    <summary>{folder.folder.name}</summary>
-    <div class="tree-children">
-      {#each folder.folders as child (child.folder.id)}
-        {@render folderNode(child)}
-      {/each}
-      {#each folder.files as file (file.id)}
-        <button
-          type="button"
-          class="tree-file"
-          class:active={selectedPath === file.path}
-          onclick={() => onOpenFile(file)}
-        >
-          <span class="tree-file-name">{file.name}</span>
-          <span class="tree-file-size">{formatSize(file.size)}</span>
-        </button>
-      {/each}
-    </div>
-  </details>
-{/snippet}
+<div
+  class="tree-view"
+  role="tree"
+  aria-label="Files"
+  tabindex="0"
+  bind:this={container}
+>
+  <div class="tree-root-header" title={node.folder.path}>
+    <span class="tree-icon" aria-hidden="true">
+      {@render iconFolderOpen()}
+    </span>
+    <span class="tree-root-name">{node.folder.name}</span>
+  </div>
 
-{#each node.folders as folder (folder.folder.id)}
-  {@render folderNode(folder)}
-{/each}
-{#each node.files as file (file.id)}
-  <button
-    type="button"
-    class="tree-file"
-    class:active={selectedPath === file.path}
-    onclick={() => onOpenFile(file)}
-  >
-    <span class="tree-file-name">{file.name}</span>
-    <span class="tree-file-size">{formatSize(file.size)}</span>
-  </button>
-{/each}
+  {#if editing}
+    <div class="tree-name-editor">
+      <TreeNameInput
+        initialValue={editing.initialValue}
+        placeholder={editing.kind === "rename"
+          ? ""
+          : editing.kind === "create-folder"
+            ? "Folder name"
+            : "Name or folder/"}
+        ariaLabel={editing.kind === "rename"
+          ? "Rename"
+          : editing.kind === "create-folder"
+            ? "New folder name"
+            : "New file or folder name"}
+        onSubmit={submitEditing}
+        onCancel={cancelEditing}
+      />
+    </div>
+  {/if}
+
+  {#if helpOpen}
+    <div
+      class="tree-help-overlay"
+      role="dialog"
+      aria-label="Files panel keybindings"
+    >
+      <div class="tree-help-title">Files keybindings</div>
+      <div class="tree-help-list">
+        {#each TREE_HELP as entry (entry.keys)}
+          <div class="tree-help-row">
+            <kbd class="tree-help-key">{entry.keys}</kbd>
+            <span class="tree-help-action">{entry.action}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="tree-help-hint">Press Esc to close</div>
+    </div>
+  {/if}
+
+  {#each rows as row, index (row.path)}
+    <button
+      type="button"
+      role="treeitem"
+      tabindex="-1"
+      class="tree-row"
+      class:selected={index === selectionIndex}
+      aria-selected={index === selectionIndex}
+      aria-expanded={row.kind === "folder" ? row.expanded : undefined}
+      onclick={() => handleRowClick(index, row)}
+      oncontextmenu={(event) => handleRowContextMenu(event, row)}
+    >
+      <span
+        class="tree-indent"
+        style={`--depth: ${row.depth}`}
+        aria-hidden="true"
+      ></span>
+      {#if row.kind === "folder"}
+        <span class="tree-chevron" aria-hidden="true">
+          {#if row.expanded}
+            {@render iconChevronDown()}
+          {:else}
+            {@render iconChevronRight()}
+          {/if}
+        </span>
+        <span class="tree-icon" aria-hidden="true">
+          {#if row.expanded}
+            {@render iconFolderOpen()}
+          {:else}
+            {@render iconFolder()}
+          {/if}
+        </span>
+      {:else}
+        <span class="tree-chevron-spacer" aria-hidden="true"></span>
+        <span class="tree-icon" aria-hidden="true">
+          <FileIcon filePath={row.name} />
+        </span>
+      {/if}
+      <span class="tree-name">{row.name}</span>
+      {#if clipboardMark && clipboardMark.path === row.path}
+        <span
+          class="tree-mark"
+          title={clipboardMark.mode === "copy"
+            ? "Marked for copy"
+            : "Marked for cut"}
+        >
+          {clipboardMark.mode === "copy" ? "copy" : "cut"}
+        </span>
+      {/if}
+      {#if row.kind === "file"}
+        <span class="tree-size">{formatSize(row.file.size)}</span>
+      {/if}
+    </button>
+  {/each}
+</div>

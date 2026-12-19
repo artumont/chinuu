@@ -5,7 +5,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::fileio::{errors::ChinuuFileIoError, reader::new_file, types::File};
+use crate::fileio::{
+    errors::ChinuuFileIoError,
+    reader::{new_file, new_folder},
+    types::{File, Folder},
+};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -24,6 +28,15 @@ pub fn create_file(path: impl AsRef<Path>, filename: String) -> Result<File, Chi
     new_file(&target)
 }
 
+pub fn create_folder(dir: impl AsRef<Path>, name: String) -> Result<Folder, ChinuuFileIoError> {
+    if !is_single_normal_component(&name) {
+        return Err(ChinuuFileIoError::FailedPathConversion(name));
+    }
+    let target = dir.as_ref().join(&name);
+    fs::create_dir(&target).map_err(|err| ChinuuFileIoError::io(&target, err))?;
+    new_folder(&target)
+}
+
 pub fn write_bytes(file: &File, content: Vec<u8>) -> Result<File, ChinuuFileIoError> {
     write_atomic(&file.path, &content)?;
     new_file(&file.path)
@@ -34,7 +47,7 @@ pub fn write_string(file: &File, content: String) -> Result<File, ChinuuFileIoEr
     new_file(&file.path)
 }
 
-fn is_single_normal_component(filename: &str) -> bool {
+pub(crate) fn is_single_normal_component(filename: &str) -> bool {
     let mut components = Path::new(filename).components();
     matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
@@ -110,6 +123,20 @@ mod tests {
     }
 
     #[test]
+    fn create_file_accepts_hidden_workspace_config_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("vault");
+        fs::create_dir(&base).unwrap();
+
+        let created = create_file(&base, ".chinuu-workspace".into()).unwrap();
+        assert_eq!(created.name, ".chinuu-workspace");
+        assert_eq!(
+            created.path,
+            fs::canonicalize(base.join(".chinuu-workspace")).unwrap()
+        );
+    }
+
+    #[test]
     fn create_file_rejects_non_single_component_filenames() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().join("vault");
@@ -124,6 +151,37 @@ mod tests {
         }
         assert!(!dir.path().join("evil.md").exists());
         assert!(!base.join("a").exists());
+    }
+
+    #[test]
+    fn create_folder_creates_directory_and_rejects_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = create_folder(dir.path(), "notes".into()).unwrap();
+        assert_eq!(folder.name, "notes");
+        assert_eq!(
+            folder.path,
+            fs::canonicalize(dir.path().join("notes")).unwrap()
+        );
+        assert!(folder.path.is_dir());
+
+        let err = create_folder(dir.path(), "notes".into()).unwrap_err();
+        assert!(matches!(err, ChinuuFileIoError::Io { .. }));
+    }
+
+    #[test]
+    fn create_folder_rejects_non_single_component_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("vault");
+        fs::create_dir(&base).unwrap();
+
+        for bad in ["../evil", "/etc/x", "a/b"] {
+            let err = create_folder(&base, bad.into()).err().unwrap();
+            assert!(
+                matches!(err, ChinuuFileIoError::FailedPathConversion(_)),
+                "{bad} returned unexpected error: {err:?}"
+            );
+        }
+        assert!(!dir.path().join("evil").exists());
     }
 
     #[test]

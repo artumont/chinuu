@@ -1,3 +1,4 @@
+import type { ViewUpdate } from "@codemirror/view";
 import type { ViewMode } from "../core/viewMode/viewMode.ts";
 import type { ImageResolver } from "../features/images.ts";
 import type { FileLinkOpener, FileLinkResolver } from "../features/links.ts";
@@ -54,6 +55,20 @@ export interface EditorOptions {
    * vim's own: `normal`, `insert`, `visual` or `replace`.
    */
   readonly vimModeCallback?: (mode: string) => void;
+  /**
+   * Called when `:` is pressed in vim normal mode.
+   *
+   * The editor always suppresses `@replit/codemirror-vim`'s built-in ex prompt;
+   * the host can open its own command palette here. Without a callback `:` is
+   * consumed as a no-op. Insert mode still types a literal colon.
+   */
+  readonly onExPrompt?: () => void;
+  /** Called for every CodeMirror update; the app uses it for per-tab dirty state. */
+  readonly onUpdate?: (update: ViewUpdate) => void;
+  /** Vim normal-mode `gt`: switch to the next editor tab. */
+  readonly onNextTab?: () => void;
+  /** Vim normal-mode `gT`: switch to the previous editor tab. */
+  readonly onPreviousTab?: () => void;
   /**
    * Maps an image path from the document onto something the webview can load.
    *

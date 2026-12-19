@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ChinuuFile, ChinuuFsIndex, ChinuuNoteContent } from "./types";
+import type {
+  ChinuuFile,
+  ChinuuFolder,
+  ChinuuFsIndex,
+  ChinuuNoteContent,
+  GitStatusEntry,
+} from "./types";
 
 export async function indexFolder(root: string): Promise<ChinuuFsIndex> {
   return invoke<ChinuuFsIndex>("index_folder", { root });
@@ -39,4 +45,68 @@ export async function copyNote(
   destDir: string,
 ): Promise<ChinuuFile> {
   return invoke<ChinuuFile>("copy_note", { path, destDir });
+}
+
+export async function renameNote(
+  path: string,
+  newName: string,
+): Promise<ChinuuFile> {
+  return invoke<ChinuuFile>("rename_note", { path, newName });
+}
+
+export async function createFolder(
+  dir: string,
+  name: string,
+): Promise<ChinuuFolder> {
+  return invoke<ChinuuFolder>("create_folder", { dir, name });
+}
+
+export async function renameFolder(
+  path: string,
+  newName: string,
+): Promise<ChinuuFolder> {
+  return invoke<ChinuuFolder>("rename_folder", { path, newName });
+}
+
+export async function trashPath(
+  path: string,
+  isFolder: boolean,
+): Promise<void> {
+  return invoke<void>("trash_path", { path, isFolder });
+}
+
+export async function deletePermanently(
+  path: string,
+  isFolder: boolean,
+): Promise<void> {
+  return invoke<void>("delete_permanently", { path, isFolder });
+}
+
+export async function gitStatus(root: string): Promise<GitStatusEntry[]> {
+  return invoke<GitStatusEntry[]>("git_status", { root });
+}
+
+export async function stagePaths(root: string, paths: string[]): Promise<void> {
+  return invoke<void>("stage_paths", { root, paths });
+}
+
+export async function unstagePaths(
+  root: string,
+  paths: string[],
+): Promise<void> {
+  return invoke<void>("unstage_paths", { root, paths });
+}
+
+export async function discardChanges(
+  root: string,
+  path: string,
+): Promise<void> {
+  return invoke<void>("discard_changes", { root, path });
+}
+
+export async function commitChanges(
+  root: string,
+  message: string,
+): Promise<string> {
+  return invoke<string>("commit", { root, message });
 }
