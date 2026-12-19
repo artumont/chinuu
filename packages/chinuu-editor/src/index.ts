@@ -60,5 +60,6 @@ export {
   themeVariables,
   TOKEN_NAMES,
   type ChinuuTheme,
+  type MermaidPalette,
   type ThemeTokens,
 } from "./theme/index.ts";

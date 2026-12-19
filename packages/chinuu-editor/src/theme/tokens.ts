@@ -25,14 +25,25 @@ export interface ThemeTokens {
   readonly activeLine: string;
   /** Revealed syntax marks (`**`, `#`, backticks). Muted on purpose. */
   readonly mark: string;
-  /** h6, the one heading level that reads as a label rather than a title. */
+  /** Colour for level-1 headings. */
+  readonly heading1: string;
+  /** Colour for level-2 headings. */
+  readonly heading2: string;
+  /** Colour for level-3 headings. */
+  readonly heading3: string;
+  /** Shared colour for h4–h6, the levels that read as labels rather than titles. */
   readonly headingMuted: string;
   readonly link: string;
   readonly strikethrough: string;
   readonly quoteText: string;
   readonly quoteBorder: string;
+  /** Colour of an incomplete task's checkbox. */
+  readonly taskTodo: string;
+  /** Colour of a completed task's text and checkbox. */
+  readonly taskDone: string;
   readonly codeBackground: string;
   readonly codeForeground: string;
+  readonly inlineCodeForeground: string;
   readonly inlineCodeBackground: string;
   readonly inlineCodeBorder: string;
   readonly tableBackground: string;
@@ -62,10 +73,28 @@ export interface ThemeTokens {
   readonly menuHighlight: string;
 }
 
+/**
+ * Curated Mermaid palette carried by a theme.
+ *
+ * `base` names the Mermaid built-in theme the variables are layered over, and
+ * `variables` are the hand-tuned `themeVariables` for that theme.
+ */
+export interface MermaidPalette {
+  readonly base: "base" | "dark" | "default";
+  readonly variables: Readonly<Record<string, string>>;
+}
+
 export interface ChinuuTheme extends ThemeTokens {
   readonly name: string;
   /** Drives `EditorView.darkTheme`, which CM6's own built-in colours key off. */
   readonly dark: boolean;
+  /**
+   * Curated Mermaid diagram palette.
+   *
+   * Optional so host-defined themes keep compiling; diagrams fall back to
+   * Mermaid's built-in dark/default theme when it is omitted.
+   */
+  readonly mermaid?: MermaidPalette;
 }
 
 /**
@@ -84,13 +113,19 @@ export const TOKEN_NAMES = [
   "selection",
   "activeLine",
   "mark",
+  "heading1",
+  "heading2",
+  "heading3",
   "headingMuted",
   "link",
   "strikethrough",
   "quoteText",
   "quoteBorder",
+  "taskTodo",
+  "taskDone",
   "codeBackground",
   "codeForeground",
+  "inlineCodeForeground",
   "inlineCodeBackground",
   "inlineCodeBorder",
   "tableBackground",

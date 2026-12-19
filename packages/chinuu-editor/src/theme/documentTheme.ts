@@ -14,21 +14,34 @@ const HEADING_STYLES: readonly Record<string, string>[] = [
     fontWeight: "700",
     lineHeight: "1.3",
     paddingTop: "0.6em",
+    color: v("heading1"),
   },
   {
     fontSize: "1.5em",
     fontWeight: "700",
     lineHeight: "1.3",
     paddingTop: "0.55em",
+    color: v("heading2"),
   },
   {
     fontSize: "1.22em",
     fontWeight: "650",
     lineHeight: "1.35",
     paddingTop: "0.45em",
+    color: v("heading3"),
   },
-  { fontSize: "1.08em", fontWeight: "650", paddingTop: "0.35em" },
-  { fontSize: "1em", fontWeight: "650", paddingTop: "0.3em" },
+  {
+    fontSize: "1.08em",
+    fontWeight: "650",
+    paddingTop: "0.35em",
+    color: v("headingMuted"),
+  },
+  {
+    fontSize: "1em",
+    fontWeight: "650",
+    paddingTop: "0.3em",
+    color: v("headingMuted"),
+  },
   {
     fontSize: "0.92em",
     fontWeight: "650",
@@ -63,9 +76,11 @@ export const documentTheme = EditorView.theme({
     lineHeight: "1.7",
   },
   ".cm-content": {
-    maxWidth: "44rem",
+    // Host shells may widen the page measure through these inherited variables;
+    // the defaults keep the editor's standalone 44rem page.
+    maxWidth: "var(--chinuu-content-max-width, 44rem)",
     margin: "0 auto",
-    padding: "3rem 1.5rem 60vh",
+    padding: "3rem var(--chinuu-content-inline-padding, 1.5rem) 60vh",
     caretColor: v("caret"),
   },
   ".cm-line": { padding: "0" },
@@ -128,12 +143,17 @@ export const documentTheme = EditorView.theme({
   },
 
   // Inline code box. Applied as a mark decoration on the `InlineCode` node only.
+  // The highlighter paints the inner text span with `codeForeground` because
+  // `t.monospace` also covers plain fenced and indented `CodeText`; inherit the
+  // inline-code colour across that span (0,1,1 beats the highlighter's class).
   [`.${CLASS.inlineCode}`]: {
     backgroundColor: v("inlineCodeBackground"),
     border: `1px solid ${v("inlineCodeBorder")}`,
     borderRadius: "4px",
     padding: "0.08em 0.28em",
+    color: v("inlineCodeForeground"),
   },
+  [`.${CLASS.inlineCode} span`]: { color: "inherit" },
 
   // Tints the `---` source, which is only visible while the caret is on the
   // line; otherwise the widget below draws a real rule instead.
@@ -287,5 +307,50 @@ export const documentTheme = EditorView.theme({
     fontFamily: v("fontMono"),
     color: v("mark"),
     borderBottom: `1px dashed ${v("mark")}`,
+  },
+
+  // A rendered mermaid diagram, in place of its fence. Centred like display
+  // math and capped to the content width so a wide graph cannot push the page
+  // sideways.
+  [`.${CLASS.mermaidBlock}`]: {
+    display: "block",
+    textAlign: "center",
+    padding: "0.9em 1em",
+    maxWidth: "100%",
+    overflow: "hidden",
+    backgroundColor: v("codeBackground"),
+    borderRadius: "4px",
+  },
+  [`.${CLASS.mermaidBlock} svg`]: {
+    display: "block",
+    maxWidth: "100%",
+    height: "auto",
+    margin: "0 auto",
+  },
+
+  // Shown while mermaid renders asynchronously. The min-height reserves space so
+  // the line box does not collapse and then jump when the diagram arrives.
+  [`.${CLASS.mermaidPlaceholder}`]: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: "6em",
+    fontFamily: v("fontMono"),
+    fontSize: "0.85em",
+    color: v("mark"),
+  },
+
+  // Shown when mermaid rejects the source, so a bad diagram is visible rather
+  // than silent. `--danger` is the host app's error colour; the token fallback
+  // keeps the note on-palette when the editor runs without a host.
+  [`.${CLASS.mermaidError}`]: {
+    fontFamily: v("fontMono"),
+    fontSize: "0.85em",
+    color: `var(--danger, ${v("mark")})`,
+    border: `1px dashed var(--danger, ${v("mark")})`,
+    borderRadius: "4px",
+    padding: "0.5em 0.75em",
+    textAlign: "left",
+    whiteSpace: "pre-wrap",
   },
 });

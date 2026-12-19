@@ -105,7 +105,9 @@ export const menuTheme = EditorView.baseTheme({
     textAlign: "left",
     cursor: "pointer",
   },
-  [`.${CLASS.menuItem}:hover`]: { backgroundColor: v("menuHighlight") },
+  [`.${CLASS.menuItem}:hover, .${CLASS.menuItemActive}`]: {
+    backgroundColor: v("menuHighlight"),
+  },
   [`.${CLASS.menuLabel}`]: { flex: "1 1 auto" },
   [`.${CLASS.menuHint}`]: {
     flex: "0 0 auto",

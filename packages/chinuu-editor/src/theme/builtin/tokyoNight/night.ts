@@ -22,4 +22,20 @@ export const tokyoNight: ChinuuTheme = {
   tableBackground: "#1e202e",
   activeLine: "#1e202e", // editor.lineHighlightBackground
   selection: "#515c7e4d", // editor.selectionBackground
+  mermaid: {
+    base: "base",
+    variables: {
+      background: "#1a1b26",
+      // 10% of the storm blue over the raised surface, not the raw accent.
+      primaryColor: "#272d42",
+      primaryTextColor: "#c0caf5",
+      primaryBorderColor: "#647fb9", // desaturated storm blue at 56% lightness
+      lineColor: "#a9b1d6", // headingMuted / fg_dark
+      secondaryColor: "#252734", // muted foreground at 8% over background
+      tertiaryColor: "#2b2d3b", // muted foreground at 12% over background
+      noteBkgColor: "#1e202e", // tableBackground
+      noteTextColor: "#a9b1d6", // tableForeground
+      noteBorderColor: "#3b4261", // menuBorder
+    },
+  },
 };

@@ -1,5 +1,6 @@
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { redo, selectAll, undo } from "@codemirror/commands";
 import { vim } from "@replit/codemirror-vim";
 import {
   behaviourExtensions,
@@ -21,6 +22,7 @@ import { documentTheme } from "../theme/documentTheme.ts";
 import { featureStyles } from "../theme/featureStyles.ts";
 import {
   chinuuLight,
+  editorTheme,
   themeVariables,
   type ChinuuTheme,
 } from "../theme/index.ts";
@@ -29,7 +31,9 @@ import {
   featureSetOf,
   hostFacetExtensions,
 } from "./compartments.ts";
+import { interceptExPrompt } from "./exPrompt.ts";
 import type { EditorOptions } from "./options.ts";
+import { attachTabNavigation } from "./tabNavigation.ts";
 import { attachVimBridge } from "./vimBridge.ts";
 
 export interface EditorHandle {
@@ -49,6 +53,16 @@ export interface EditorHandle {
   setMode(mode: ViewMode): void;
   /** Turn caret blinking on or off. */
   setCursorBlink(enabled: boolean): void;
+  /** Build a fresh document state with the editor's current configuration. */
+  createState(doc?: string): EditorState;
+  /** Swap the live view onto another document state without rebuilding it. */
+  setState(state: EditorState): void;
+  /** Undo the last history event in the live view. */
+  undo(): boolean;
+  /** Redo the next history event in the live view. */
+  redo(): boolean;
+  /** Select the whole document in the live view. */
+  selectAll(): void;
   /** Tear down the view and release DOM + listeners. */
   destroy(): void;
 }
@@ -61,20 +75,26 @@ export const initEditor = (
   const compartments = createCompartments();
 
   let currentFeatures = options.features ?? defaultFeatures;
+  let currentFeatureSet = featureSetOf(currentFeatures);
   let currentMode = options.mode ?? "live";
+  let currentTheme = options.theme ?? chinuuLight;
+  let currentBlinkCursor = options.blinkCursor ?? true;
   let extraMenu: readonly MenuSection[] = options.menu ?? [];
 
   /** Feature sections first, then whatever the embedding app supplied. */
   const buildMenu = () =>
     contextMenu([...menuSectionsFor(currentFeatures), ...extraMenu]);
 
-  const initialFeatureSet = featureSetOf(currentFeatures);
-
-  const extensions = [
+  const buildExtensions = (): Extension[] => [
     // `vim()` stays first so its keymap outranks everything below it.
     vim(),
+    // Capture-phase interceptor: replaces vim's built-in `:` ex prompt.
+    interceptExPrompt(options.onExPrompt),
     // Presentation
-    compartments.theme.of(themeVariables(options.theme ?? chinuuLight)),
+    compartments.theme.of([
+      themeVariables(currentTheme),
+      editorTheme.of(currentTheme),
+    ]),
     compartments.mode.of(viewModeExtensions(currentMode)),
     documentTheme,
     featureStyles,
@@ -82,30 +102,37 @@ export const initEditor = (
     EditorView.lineWrapping,
     // Editing behaviour
     ...behaviourExtensions,
-    compartments.blink.of(selectionExtensions(options.blinkCursor ?? true)),
+    compartments.blink.of(selectionExtensions(currentBlinkCursor)),
     // Mirrors vim's insert state into the editor state, which is what selects
     // line-granular reveal over the default node-granular one.
     vimModeTracking,
     // Markdown semantics and the feature set. All three sit behind compartments
     // so a live view can be replugged without rebuilding the document: a feature
     // can contribute parser support, extensions and decorations.
-    compartments.markdown.of(initialFeatureSet.markdown),
-    compartments.feature.of(initialFeatureSet.extensions),
-    compartments.block.of(initialFeatureSet.blocks),
+    compartments.markdown.of(currentFeatureSet.markdown),
+    compartments.feature.of(currentFeatureSet.extensions),
+    compartments.block.of(currentFeatureSet.blocks),
     compartments.menu.of(buildMenu()),
     ...hostFacetExtensions(options),
+    ...(options.onUpdate
+      ? [EditorView.updateListener.of(options.onUpdate)]
+      : []),
     // Input aids
     ...inputExtensions,
   ];
 
   const view = new EditorView({
     parent,
-    state: EditorState.create({ doc: contents, extensions }),
+    state: EditorState.create({ doc: contents, extensions: buildExtensions() }),
   });
 
-  const detachVimBridge = attachVimBridge(view, options.vimModeCallback);
+  let detachVimBridge = attachVimBridge(view, options.vimModeCallback);
+  const detachTabNavigation = attachTabNavigation(view, options);
 
   applyModeClass(view, currentMode);
+
+  const createState = (doc = ""): EditorState =>
+    EditorState.create({ doc, extensions: buildExtensions() });
 
   return {
     view,
@@ -116,18 +143,22 @@ export const initEditor = (
       });
     },
     setTheme: (theme: ChinuuTheme) => {
+      currentTheme = theme;
       view.dispatch({
-        effects: compartments.theme.reconfigure(themeVariables(theme)),
+        effects: compartments.theme.reconfigure([
+          themeVariables(theme),
+          editorTheme.of(theme),
+        ]),
       });
     },
     setFeatures: (next: readonly EditorFeature[]) => {
       currentFeatures = next;
-      const nextFeatureSet = featureSetOf(next);
+      currentFeatureSet = featureSetOf(next);
       view.dispatch({
         effects: [
-          compartments.markdown.reconfigure(nextFeatureSet.markdown),
-          compartments.feature.reconfigure(nextFeatureSet.extensions),
-          compartments.block.reconfigure(nextFeatureSet.blocks),
+          compartments.markdown.reconfigure(currentFeatureSet.markdown),
+          compartments.feature.reconfigure(currentFeatureSet.extensions),
+          compartments.block.reconfigure(currentFeatureSet.blocks),
           compartments.menu.reconfigure(buildMenu()),
         ],
       });
@@ -148,13 +179,43 @@ export const initEditor = (
       });
     },
     setCursorBlink: (enabled: boolean) => {
+      currentBlinkCursor = enabled;
       view.dispatch({
         effects: compartments.blink.reconfigure(selectionExtensions(enabled)),
+      });
+    },
+    createState,
+    undo: () => undo(view),
+    redo: () => redo(view),
+    selectAll: () => {
+      selectAll(view);
+    },
+    setState: (state: EditorState) => {
+      detachVimBridge();
+      view.setState(state);
+      detachVimBridge = attachVimBridge(view, options.vimModeCallback);
+      applyModeClass(view, currentMode);
+      view.dispatch({
+        effects: [
+          compartments.theme.reconfigure([
+            themeVariables(currentTheme),
+            editorTheme.of(currentTheme),
+          ]),
+          compartments.mode.reconfigure(viewModeExtensions(currentMode)),
+          compartments.markdown.reconfigure(currentFeatureSet.markdown),
+          compartments.feature.reconfigure(currentFeatureSet.extensions),
+          compartments.block.reconfigure(currentFeatureSet.blocks),
+          compartments.menu.reconfigure(buildMenu()),
+          compartments.blink.reconfigure(
+            selectionExtensions(currentBlinkCursor),
+          ),
+        ],
       });
     },
     destroy: () => {
       // Detach first: the handler closes over the caller's callback, and leaving it
       // attached would keep calling into a view that is being torn down.
+      detachTabNavigation();
       detachVimBridge();
       view.destroy();
     },

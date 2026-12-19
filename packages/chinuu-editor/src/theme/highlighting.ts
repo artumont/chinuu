@@ -33,7 +33,9 @@ export const syntaxHighlightingStyle = HighlightStyle.define([
   },
   // No padding or background here: `InlineCode` and `CodeText` both carry this
   // tag, so a box on it would nest and double the padding. The box comes
-  // from the `cm-md-inline-code` mark decoration on the outer node.
+  // from the `cm-md-inline-code` mark decoration on the outer node. `CodeText`
+  // is also plain fenced and indented code content, so the colour stays the
+  // code foreground; inline code recolours itself from its box rule.
   {
     tag: t.monospace,
     fontFamily: v("fontMono"),

@@ -31,18 +31,26 @@ export const tokyoNightStorm: ChinuuTheme = {
   selection: "#6f7bb640", // editor.selectionBackground
   activeLine: "#292e42", // bg_highlight both sources
   mark: "#565f89", // comment
-  headingMuted: "#565f89",
+  // Headings follow the blue/purple/cyan accents; h4–h6 share fg_dark so the
+  // label-weight levels stay readable instead of dropping to comment grey.
+  heading1: "#7aa2f7", // blue
+  heading2: "#bb9af7", // purple
+  heading3: "#7dcfff", // cyan
+  headingMuted: "#a9b1d6", // fg_dark
   link: "#7aa2f7", // blue
   strikethrough: "#a9b1d6", // fg_dark
   quoteText: "#a9b1d6",
   quoteBorder: "#3b4261", // fg_gutter both sources
+  taskTodo: "#7aa2f7", // blue
+  taskDone: "#9ece6a", // green
   codeBackground: "#1f2335", // bg_dark
   codeForeground: "#c0caf5",
+  inlineCodeForeground: "#7dcfff", // cyan
   inlineCodeBackground: "#1f2335",
   inlineCodeBorder: "#3b4261",
   tableBackground: "#292e42", // bg_highlight
   tableForeground: "#a9b1d6",
-  rule: "#3b4261", // fg_gutter
+  rule: "#565f89", // comment
   // Code syntax. Keyword/string/number/comment/function are the colours enkia's
   // dark theme assigns to `storage.modifier`, `string`, `constant.numeric`,
   // `comment` and `entity.name.function`, and they match folke's palette
@@ -62,4 +70,20 @@ export const tokyoNightStorm: ChinuuTheme = {
   menuBackground: "#292e42", // bg_highlight
   menuBorder: "#3b4261", // fg_gutter
   menuHighlight: "#3b4261", // fg_gutter
+  mermaid: {
+    base: "base",
+    variables: {
+      background: "#24283b",
+      // 10% of the storm blue over the raised surface, not the raw accent.
+      primaryColor: "#313a54",
+      primaryTextColor: "#c0caf5",
+      primaryBorderColor: "#6b85bd", // desaturated storm blue at 58% lightness
+      lineColor: "#a9b1d6", // headingMuted / fg_dark
+      secondaryColor: "#2f3347", // muted foreground at 8% over background
+      tertiaryColor: "#34384e", // muted foreground at 12% over background
+      noteBkgColor: "#292e42", // tableBackground
+      noteTextColor: "#a9b1d6", // tableForeground
+      noteBorderColor: "#3b4261", // menuBorder
+    },
+  },
 };

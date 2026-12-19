@@ -14,6 +14,7 @@ import { insertArrowFeature } from "./insertArrows.ts";
 import { linksFeature } from "./links.ts";
 import { markersFeature } from "./markers.ts";
 import { mathFeature } from "./math/index.ts";
+import { mermaidFeature } from "./mermaid/index.ts";
 import { tablesFeature } from "./tables.ts";
 import { taskListsFeature } from "./taskLists.ts";
 import type { EditorFeature } from "./types.ts";
@@ -33,6 +34,7 @@ export const builtinFeatures = {
   "horizontal-rule": horizontalRuleFeature,
   "code-blocks": codeBlocksFeature,
   math: mathFeature,
+  mermaid: mermaidFeature,
   tables: tablesFeature,
   "task-lists": taskListsFeature,
   format: formatFeature,

@@ -34,6 +34,12 @@ export const CLASS = {
   mathBlock: "cm-md-math-block",
   /** Applied when KaTeX rejects the source, so it falls back visibly. */
   mathError: "cm-md-math-error",
+  /** Rendered mermaid diagram in place of a `mermaid` fence. */
+  mermaidBlock: "cm-md-mermaid-block",
+  /** Placeholder drawn while mermaid renders asynchronously. */
+  mermaidPlaceholder: "cm-md-mermaid-placeholder",
+  /** Shown when mermaid rejects the diagram source. */
+  mermaidError: "cm-md-mermaid-error",
   /** The right-click menu. */
   menu: "cm-md-menu",
   /** A top-level row: icon, label, chevron. Opens a submenu. */
@@ -53,6 +59,8 @@ export const CLASS = {
   /** On the editor root while in reading mode. */
   readingMode: "cm-md-reading",
   menuItem: "cm-md-menu-item",
+  /** Keyboard-selected item in an open flyout. */
+  menuItemActive: "cm-md-menu-item-active",
   menuLabel: "cm-md-menu-label",
   /** Right-aligned marker hint, e.g. `**`. */
   menuHint: "cm-md-menu-hint",
