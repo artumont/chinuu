@@ -55,6 +55,7 @@ initEditor(parent, doc, {
 | `blinkCursor`     | `true`         | Whether the caret blinks.                                              |
 | `vimModeCallback` | none           | Called on every vim mode change, for a status bar.                     |
 | `resolveImage`    | none           | Turns an image path from the note into something the webview can load. |
+| `openImage`       | none           | Takes a rendered image press instead of doing nothing.                 |
 | `resolveWikiLink` | none           | Turns a wiki link target into a URL your app understands.              |
 | `openWikiLink`    | none           | Takes a wiki link press instead of navigating; gets the target.        |
 | `resolveFileLink` | none           | Turns a file destination in a note into an `href`.                     |
@@ -73,6 +74,7 @@ editor.setFeatures(myFeatures); // install or remove capabilities at runtime
 editor.setMenu(sections);
 editor.setMode("reading");
 editor.setCursorBlink(false);
+editor.insertAt("![[media/photo.png]]", 12);
 editor.destroy();
 ```
 
@@ -136,7 +138,8 @@ initEditor(parent, markdown, {
 when it cannot, which leaves the text as written. It has to be synchronous: a widget
 builds its `src` during a render pass and cannot await, so `@tauri-apps/api/path`'s
 promise-returning `join` is not usable there; resolve the note's directory once when the
-note opens.
+note opens. Wiki-style image embeds (`![[fig.png]]` and `![[fig.png|alt]]`) go through
+the same resolver, so both image syntaxes resolve the same way.
 
 `version` covers one Tauri behaviour worth knowing about. The asset protocol caches by
 URL, so replacing a file on disk under the same name keeps serving the old bytes.

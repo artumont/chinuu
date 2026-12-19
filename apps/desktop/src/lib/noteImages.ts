@@ -8,6 +8,7 @@
  */
 
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
+const MEDIA_FOLDER = "media";
 
 /** Whether a destination written in a note is already an absolute path. */
 function isAbsolutePath(destination: string): boolean {
@@ -19,7 +20,7 @@ function isAbsolutePath(destination: string): boolean {
 }
 
 /** The directory holding `notePath`, keeping the path's own separator. */
-function noteDirectory(notePath: string): string {
+export function noteDirectory(notePath: string): string {
   const trimmed = notePath.replace(/[\\/]+$/, "");
   const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   if (index < 0) return "";
@@ -35,7 +36,7 @@ function noteDirectory(notePath: string): string {
  * Tauri rejects any URL path containing `..` outright, so `../img.png` has to
  * be resolved here rather than left for the operating system to interpret.
  */
-function normalizePath(path: string): string {
+export function normalizePath(path: string): string {
   const separator = path.includes("\\") && !path.includes("/") ? "\\" : "/";
   let prefix = "";
   let rest = path;
@@ -71,13 +72,34 @@ function normalizePath(path: string): string {
   return body.length > 0 ? `${prefix}${body}` : prefix;
 }
 
+export interface NoteImagePathOptions {
+  /** Whether an absolute path exists, used to prefer the media folder fallback. */
+  readonly exists?: (path: string) => boolean;
+}
+
+const joinPath = (
+  base: string,
+  relative: string,
+  separator: string,
+): string => {
+  const joined = base.endsWith(separator)
+    ? `${base}${relative}`
+    : `${base}${separator}${relative}`;
+  return normalizePath(joined);
+};
+
 /**
  * Maps a destination as written in the note onto an absolute path, or `null`
  * when there is no open note to anchor a relative destination to.
+ *
+ * A destination is looked for beside the note first, then in the note's
+ * `media` folder. The fallback needs `exists` to tell the two apart; without
+ * it the note-relative path is returned unchanged.
  */
 export function resolveNoteImagePath(
   notePath: string | null,
   src: string,
+  options: NoteImagePathOptions = {},
 ): string | null {
   const destination = src.trim();
   if (destination.length === 0) return null;
@@ -89,8 +111,11 @@ export function resolveNoteImagePath(
   const separator =
     directory.includes("\\") && !directory.includes("/") ? "\\" : "/";
   const relative = destination.replace(/[\\/]+/g, separator);
-  const joined = directory.endsWith(separator)
-    ? `${directory}${relative}`
-    : `${directory}${separator}${relative}`;
-  return normalizePath(joined);
+  const direct = joinPath(directory, relative, separator);
+  const exists = options.exists;
+  if (!exists || exists(direct)) return direct;
+
+  const mediaRelative = `${MEDIA_FOLDER}${separator}${relative}`;
+  const media = joinPath(directory, mediaRelative, separator);
+  return exists(media) ? media : direct;
 }

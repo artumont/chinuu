@@ -1,7 +1,7 @@
 import { Compartment, type Extension } from "@codemirror/state";
 import { markdownSupport } from "../core/extensions.ts";
 import { frontmatterCompletionConfig } from "../features/frontmatterCompletion.ts";
-import { imageResolver } from "../features/images.ts";
+import { imageOpener, imageResolver } from "../features/images.ts";
 import {
   blockRulesFor,
   extensionsFor,
@@ -72,6 +72,9 @@ export const hostFacetExtensions = (options: EditorOptions): Extension[] => {
   // on its own. Without a resolver they are used verbatim.
   if (options.resolveImage) {
     extensions.push(imageResolver.of(options.resolveImage));
+  }
+  if (options.openImage) {
+    extensions.push(imageOpener.of(options.openImage));
   }
   // Related, but not the same: an image path can at least be fetched as-is, while a
   // wiki link's target means nothing until the host maps it.

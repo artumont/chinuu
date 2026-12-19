@@ -68,6 +68,11 @@ pub fn open_note(path: String) -> Result<NoteContent, ChinuuErrorDto> {
 }
 
 #[tauri::command]
+pub fn file_metadata(path: String) -> Result<types::File, ChinuuErrorDto> {
+    reader::new_file(path).map_err(ChinuuErrorDto::from)
+}
+
+#[tauri::command]
 pub fn save_note(path: String, content: String) -> Result<types::File, ChinuuErrorDto> {
     let file = reader::new_file(path)?;
     writer::write_string(&file, content).map_err(ChinuuErrorDto::from)
@@ -105,6 +110,20 @@ pub fn rename_note(path: String, new_name: String) -> Result<types::File, Chinuu
 #[tauri::command]
 pub fn create_folder(dir: String, name: String) -> Result<types::Folder, ChinuuErrorDto> {
     writer::create_folder(dir, name).map_err(ChinuuErrorDto::from)
+}
+
+/// Copies a dropped file into the note's `media` folder without overwriting
+/// existing media. The returned file carries the canonical destination path.
+#[tauri::command]
+pub fn import_media(source: String, note_path: String) -> Result<types::File, ChinuuErrorDto> {
+    let note = reader::new_file(note_path)?;
+    let note_dir = note.path.parent().ok_or_else(|| {
+        ChinuuErrorDto::from(ChinuuFileIoError::FailedPathConversion(
+            note.path.to_string_lossy().into_owned(),
+        ))
+    })?;
+    let source_file = reader::new_file(source)?;
+    manager::import_file(&source_file, note_dir.join("media")).map_err(ChinuuErrorDto::from)
 }
 
 #[tauri::command]
@@ -583,6 +602,69 @@ mod tests {
             fs::canonicalize(dest_dir.join("note.md")).unwrap()
         );
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "hello");
+    }
+
+    #[test]
+    fn import_media_copies_image_into_note_media_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+        let external = dir.path().join("photo.jpg");
+        let bytes = [0xff, 0xd8, 0xff, 0xe0];
+        fs::write(&external, bytes).unwrap();
+
+        let imported = import_media(path_string(&external), path_string(&note)).unwrap();
+
+        let expected = fs::canonicalize(dir.path().join("media").join("photo.jpg")).unwrap();
+        assert_eq!(imported.path, expected);
+        assert_eq!(fs::read(&imported.path).unwrap(), bytes);
+        assert!(external.exists());
+    }
+
+    #[test]
+    fn import_media_avoids_overwriting_existing_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+        let external = dir.path().join("photo.jpg");
+        fs::write(&external, b"first").unwrap();
+
+        let first = import_media(path_string(&external), path_string(&note)).unwrap();
+        fs::write(&external, b"second").unwrap();
+        let second = import_media(path_string(&external), path_string(&note)).unwrap();
+
+        assert_eq!(first.name, "photo.jpg");
+        assert_eq!(second.name, "photo-1.jpg");
+        assert_eq!(fs::read(&first.path).unwrap(), b"first");
+        assert_eq!(fs::read(&second.path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn import_media_rejects_missing_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("note.md");
+        fs::write(&note, "# note").unwrap();
+
+        let err = import_media(
+            path_string(&dir.path().join("missing.png")),
+            path_string(&note),
+        )
+        .unwrap_err();
+
+        assert_eq!(err.kind, "io");
+    }
+
+    #[test]
+    fn file_metadata_reads_image_without_decoding_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("photo.jpg");
+        fs::write(&image, [0xff, 0xd8, 0xff, 0xe0]).unwrap();
+
+        let file = file_metadata(path_string(&image)).unwrap();
+
+        assert_eq!(file.name, "photo.jpg");
+        assert_eq!(file.path, fs::canonicalize(&image).unwrap());
+        assert_eq!(file.size, 4);
     }
 
     #[test]

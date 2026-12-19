@@ -8,6 +8,7 @@
     "build": "vite build",
     "typecheck": "svelte-check",
     "lint": "eslint .",
+    "test": "node --experimental-transform-types --test tests/*.test.ts",
     "format": "prettier --write ."
   },
   "dependencies": {

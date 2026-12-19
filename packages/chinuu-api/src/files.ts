@@ -15,6 +15,10 @@ export async function openNote(path: string): Promise<ChinuuNoteContent> {
   return invoke<ChinuuNoteContent>("open_note", { path });
 }
 
+export async function fileMetadata(path: string): Promise<ChinuuFile> {
+  return invoke<ChinuuFile>("file_metadata", { path });
+}
+
 export async function saveNote(
   path: string,
   content: string,
@@ -59,6 +63,13 @@ export async function createFolder(
   name: string,
 ): Promise<ChinuuFolder> {
   return invoke<ChinuuFolder>("create_folder", { dir, name });
+}
+
+export async function importMedia(
+  source: string,
+  notePath: string,
+): Promise<ChinuuFile> {
+  return invoke<ChinuuFile>("import_media", { source, notePath });
 }
 
 export async function renameFolder(
