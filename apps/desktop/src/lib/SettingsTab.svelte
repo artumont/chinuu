@@ -44,12 +44,7 @@
   } from "./layout.svelte.ts";
 
   type SettingsSection =
-    | "appearance"
-    | "editor"
-    | "keybindings"
-    | "files"
-    | "layout"
-    | "plugins";
+    "appearance" | "editor" | "keybindings" | "files" | "layout" | "plugins";
 
   const SECTIONS: readonly { id: SettingsSection; label: string }[] = [
     { id: "appearance", label: "Appearance" },
@@ -495,7 +490,6 @@
       )
       .join(" / ");
   }
-
 </script>
 
 <div class="settings-tab-root" bind:this={root}>
