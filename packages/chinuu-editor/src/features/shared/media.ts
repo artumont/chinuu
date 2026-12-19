@@ -35,6 +35,14 @@ export const mediaParts = (
   };
 };
 
+/** Removes common inline Markdown markers from a rendered link label. */
+export const plainLinkLabel = (label: string): string =>
+  label
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1");
+
 /** The scheme of a destination, lowercased with its colon, or `null` for a path. */
 export const schemeOf = (url: string): string | null => {
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url.trim());
