@@ -93,7 +93,6 @@
     node,
     onOpenFile,
     onConfigureMetadata,
-    onNewNote,
     onCopy,
     onCreateFile,
     onCreateFolder,
@@ -107,7 +106,6 @@
     node: FolderTree;
     onOpenFile: (file: ChinuuFile) => void;
     onConfigureMetadata: (path: string) => void;
-    onNewNote: (dir: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
     onCreateFile: (dir: string, name: string) => Promise<string | null>;
     onCreateFolder: (dir: string, name: string) => Promise<string | null>;
@@ -174,6 +172,7 @@
     { keys: "c / x", action: "Mark file to copy / cut" },
     { keys: "p", action: "Paste into selected folder or file parent" },
     { keys: "y / Y", action: "Yank file name / absolute path" },
+    { keys: ".", action: "Set tree root to hovered folder" },
     { keys: "R", action: "Refresh folder" },
     { keys: "z / Z", action: "Collapse / expand all folders" },
     { keys: "?", action: "Show this help" },
@@ -188,8 +187,25 @@
   let clipboardMark = $state<ClipboardMark | null>(null);
   let helpOpen = $state(false);
   let pendingSelectPath = $state<string | null>(null);
+  let hoveredPath = $state<string | null>(null);
+  let viewRootPath = $state<string | null>(null);
 
-  const rows = $derived(flattenRows(node, expanded));
+  function findFolderTree(
+    current: FolderTree,
+    path: string,
+  ): FolderTree | null {
+    if (current.folder.path === path) return current;
+    for (const child of current.folders) {
+      const found = findFolderTree(child, path);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  const activeRoot = $derived(
+    viewRootPath ? (findFolderTree(node, viewRootPath) ?? node) : node,
+  );
+  const rows = $derived(flattenRows(activeRoot, expanded));
 
   $effect(() => {
     const rootPath = node.folder.path;
@@ -201,6 +217,19 @@
     clipboardMark = null;
     helpOpen = false;
     pendingSelectPath = null;
+    hoveredPath = null;
+    viewRootPath = null;
+  });
+
+  let lastViewRootPath: string | null = null;
+  $effect(() => {
+    const rootPath = activeRoot.folder.path;
+    if (rootPath === lastViewRootPath) return;
+    lastViewRootPath = rootPath;
+    selectionIndex = 0;
+    editing = null;
+    pendingSelectPath = null;
+    hoveredPath = null;
   });
 
   $effect(() => {
@@ -276,8 +305,59 @@
 
   function expandFolder(path: string) {
     if (path === node.folder.path) return;
-    expanded[path] = true;
+    function visit(current: FolderTree, ancestors: string[]): boolean {
+      if (current.folder.path === path) {
+        for (const ancestor of ancestors) {
+          if (ancestor !== node.folder.path) expanded[ancestor] = true;
+        }
+        expanded[path] = true;
+        return true;
+      }
+      for (const child of current.folders) {
+        if (visit(child, [...ancestors, current.folder.path])) return true;
+      }
+      return false;
+    }
+    if (!visit(node, [])) return;
     persistExpandedFolders(node.folder.path, expanded, node);
+  }
+
+  function findTreeEntry(
+    targetPath: string,
+  ): { name: string; isFolder: boolean; parentPath: string } | null {
+    function visit(
+      current: FolderTree,
+    ): { name: string; isFolder: boolean; parentPath: string } | null {
+      if (current.folder.path === targetPath) {
+        return {
+          name: current.folder.name,
+          isFolder: true,
+          parentPath: current.folder.path,
+        };
+      }
+      for (const folder of current.folders) {
+        if (folder.folder.path === targetPath) {
+          return {
+            name: folder.folder.name,
+            isFolder: true,
+            parentPath: current.folder.path,
+          };
+        }
+        const nested = visit(folder);
+        if (nested) return nested;
+      }
+      for (const file of current.files) {
+        if (file.path === targetPath) {
+          return {
+            name: file.name,
+            isFolder: false,
+            parentPath: current.folder.path,
+          };
+        }
+      }
+      return null;
+    }
+    return visit(node);
   }
 
   function closeEditing() {
@@ -301,15 +381,38 @@
   }
 
   function creationDir(): string {
-    const row = selectedRow();
-    if (!row) return node.folder.path;
+    const hovered = hoveredPath
+      ? rows.find((row) => row.path === hoveredPath)
+      : undefined;
+    const row = hovered ?? selectedRow();
+    if (!row) return activeRoot.folder.path;
     return row.kind === "folder" ? row.path : row.parentPath;
   }
 
+  function isWithinFolder(rootPath: string, path: string): boolean {
+    return (
+      path === rootPath ||
+      path.startsWith(`${rootPath}/`) ||
+      path.startsWith(`${rootPath}\\`)
+    );
+  }
+
+  function setRootToHovered() {
+    const row = hoveredPath
+      ? rows.find((item) => item.path === hoveredPath)
+      : undefined;
+    if (!row || row.kind !== "folder") return;
+    viewRootPath = row.path;
+  }
+
   function openCreate(forceFolder: boolean) {
+    openCreateIn(creationDir(), forceFolder);
+  }
+
+  function openCreateIn(dir: string, forceFolder: boolean) {
     editing = {
       kind: forceFolder ? "create-folder" : "create",
-      dir: creationDir(),
+      dir,
       initialValue: "",
     };
   }
@@ -394,7 +497,7 @@
       ? row.kind === "folder"
         ? row.path
         : row.parentPath
-      : node.folder.path;
+      : activeRoot.folder.path;
     const root = node.folder.path;
     const pastedPath = await onPaste(mark.mode, mark.path, destDir);
     if (node.folder.path !== root || !pastedPath) return;
@@ -465,6 +568,7 @@
       key === "p" ||
       key === "y" ||
       key === "Y" ||
+      key === "." ||
       key === "R" ||
       key === "z" ||
       key === "Z" ||
@@ -502,6 +606,9 @@
       case "Y":
         yank(true);
         return true;
+      case ".":
+        setRootToHovered();
+        return true;
       case "R":
         void onRefresh();
         return true;
@@ -521,6 +628,28 @@
 
   export function startNewNote() {
     openCreate(false);
+  }
+
+  export function startNewNoteIn(dir: string) {
+    if (!isWithinFolder(activeRoot.folder.path, dir)) viewRootPath = null;
+    openCreateIn(dir, false);
+  }
+
+  export function startRename(path: string) {
+    if (path === node.folder.path) {
+      onError("Cannot rename the workspace root");
+      return;
+    }
+    const entry = findTreeEntry(path);
+    if (!entry) return;
+    if (!isWithinFolder(activeRoot.folder.path, path)) viewRootPath = null;
+    if (entry.isFolder) expandFolder(entry.parentPath);
+    editing = {
+      kind: "rename",
+      path,
+      isFolder: entry.isFolder,
+      initialValue: entry.name,
+    };
   }
 
   export function showHelp() {
@@ -581,6 +710,11 @@
     }
   }
 
+  function selectRow(row: TreeRow) {
+    const index = rows.findIndex((item) => item.path === row.path);
+    if (index >= 0) selectionIndex = index;
+  }
+
   function handleRowContextMenu(event: MouseEvent, row: TreeRow) {
     if (row.kind === "file") {
       openContextMenu(event, [
@@ -592,9 +726,18 @@
         },
         {
           id: "new-note-in-folder",
-          label: "New note in this folder",
+          label: "New note",
           icon: "new-file",
-          run: () => onNewNote(row.parentPath),
+          run: () => openCreateIn(row.parentPath, false),
+        },
+        {
+          id: "rename",
+          label: "Rename",
+          icon: "edit",
+          run: () => {
+            selectRow(row);
+            openRename();
+          },
         },
         {
           id: "copy-path",
@@ -609,15 +752,34 @@
           run: () => onCopy(row.name, "name"),
         },
         {
-          id: "configure-metadata-separator",
-          label: "",
-          separator: true,
-        },
-        {
           id: "configure-note-metadata",
           label: "Configure metadata",
           icon: "properties",
           run: () => onConfigureMetadata(row.path),
+        },
+        {
+          id: "delete-separator",
+          label: "",
+          separator: true,
+        },
+        {
+          id: "trash",
+          label: "Move to Trash",
+          icon: "trash",
+          run: () => {
+            selectRow(row);
+            void trashSelected();
+          },
+        },
+        {
+          id: "delete-permanently",
+          label: "Delete Permanently",
+          icon: "trash",
+          danger: true,
+          run: () => {
+            selectRow(row);
+            void deleteSelectedPermanently();
+          },
         },
       ]);
       return;
@@ -625,15 +787,48 @@
     openContextMenu(event, [
       {
         id: "new-note-here",
-        label: "New note here",
+        label: "New note",
         icon: "new-file",
-        run: () => onNewNote(row.path),
+        run: () => openCreateIn(row.path, false),
+      },
+      {
+        id: "rename",
+        label: "Rename",
+        icon: "edit",
+        run: () => {
+          selectRow(row);
+          openRename();
+        },
       },
       {
         id: "copy-path",
         label: "Copy path",
         icon: "copy-path",
         run: () => onCopy(row.path, "path"),
+      },
+      {
+        id: "delete-separator",
+        label: "",
+        separator: true,
+      },
+      {
+        id: "trash",
+        label: "Move to Trash",
+        icon: "trash",
+        run: () => {
+          selectRow(row);
+          void trashSelected();
+        },
+      },
+      {
+        id: "delete-permanently",
+        label: "Delete Permanently",
+        icon: "trash",
+        danger: true,
+        run: () => {
+          selectRow(row);
+          void deleteSelectedPermanently();
+        },
       },
     ]);
   }
@@ -655,12 +850,13 @@
   aria-label="Files"
   tabindex="0"
   bind:this={container}
+  onpointerleave={() => (hoveredPath = null)}
 >
-  <div class="tree-root-header" title={node.folder.path}>
+  <div class="tree-root-header" title={activeRoot.folder.path}>
     <span class="tree-icon" aria-hidden="true">
       {@render iconFolderOpen()}
     </span>
-    <span class="tree-root-name">{node.folder.name}</span>
+    <span class="tree-root-name">{activeRoot.folder.name}</span>
   </div>
 
   {#if editing}
@@ -713,6 +909,7 @@
       aria-expanded={row.kind === "folder" ? row.expanded : undefined}
       onclick={() => handleRowClick(index, row)}
       oncontextmenu={(event) => handleRowContextMenu(event, row)}
+      onpointerenter={() => (hoveredPath = row.path)}
     >
       <span
         class="tree-indent"

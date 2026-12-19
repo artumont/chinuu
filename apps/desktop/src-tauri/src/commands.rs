@@ -329,8 +329,15 @@ pub fn unstage_paths(root: String, paths: Vec<String>) -> Result<(), ChinuuError
 
 #[tauri::command]
 pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto> {
-    let (repository, _workdir) = open_repository(&root)?;
+    let (repository, workdir) = open_repository(&root)?;
     let relative = std::path::Path::new(&path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(git_error(format!("path escapes repository: {path}")));
+    }
     let status = repository.status_file(relative).map_err(|err| {
         git_error(format!(
             "failed to read status for {path}: {}",
@@ -339,9 +346,12 @@ pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto>
     })?;
     let index = repository.index()?;
     if status.contains(Status::WT_NEW) || index.get_path(relative, 0).is_none() {
-        return Err(git_error(format!(
-            "cannot discard changes for untracked file: {path}"
-        )));
+        let target = workdir.join(relative);
+        match std::fs::remove_file(&target) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(ChinuuErrorDto::from(ChinuuFileIoError::io(&target, err))),
+        }
     }
     let mut checkout = CheckoutBuilder::new();
     checkout.path(path).force();
@@ -995,24 +1005,19 @@ mod tests {
     }
 
     #[test]
-    fn discard_changes_rejects_untracked_file() {
+    fn discard_changes_deletes_untracked_file() {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         fs::write(dir.path().join("tracked.md"), "tracked").unwrap();
         commit_all(&repo, "initial");
         fs::write(dir.path().join("untracked.md"), "new").unwrap();
 
-        let err = discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap_err();
+        discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap();
 
-        assert_eq!(err.kind, "git");
-        assert!(
-            err.message.contains("untracked"),
-            "unexpected message: {}",
-            err.message
-        );
+        assert!(!dir.path().join("untracked.md").exists());
         assert_eq!(
-            fs::read_to_string(dir.path().join("untracked.md")).unwrap(),
-            "new"
+            fs::read_to_string(dir.path().join("tracked.md")).unwrap(),
+            "tracked"
         );
     }
 

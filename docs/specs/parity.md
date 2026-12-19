@@ -4,10 +4,6 @@ Research specs produced for chinuu: a local-first, free, open-source, cross-plat
 
 ---
 
-
-
----
-
 # Typora feature/function spec for chinuu
 
 Baseline: public stable Typora 1.14.18. Official docs now also describe the 2.0.0 beta; beta-only behavior is quarantined in the final section and not treated as stable. Fit labels are chinuu-specific: **adopt**, **adapt**, **skip**.

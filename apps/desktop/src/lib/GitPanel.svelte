@@ -35,8 +35,10 @@
     onStage,
     onUnstage,
     onDiscard,
+    onDiscardAll,
     onCommit,
     onConfirmDiscard,
+    onConfirmDiscardAll,
     onCopy,
   }: {
     entries: GitStatusEntry[] | null;
@@ -47,8 +49,10 @@
     onStage: (paths: string[]) => void | Promise<void>;
     onUnstage: (paths: string[]) => void | Promise<void>;
     onDiscard: (path: string) => void | Promise<void>;
+    onDiscardAll: (paths: string[]) => void | Promise<void>;
     onCommit: (message: string) => Promise<boolean>;
     onConfirmDiscard: (path: string) => Promise<boolean>;
+    onConfirmDiscardAll: (paths: string[]) => Promise<boolean>;
     onCopy: (text: string, label: string) => void;
   } = $props();
 
@@ -101,14 +105,20 @@
   }
 
   function canDiscard(entry: GitStatusEntry): boolean {
-    return (
-      entry.unstaged &&
-      (entry.status === "modified" || entry.status === "deleted")
-    );
+    return entry.unstaged;
+  }
+
+  function discardLabel(entry: GitStatusEntry): string {
+    return entry.status === "untracked" ? "Delete new file" : "Discard changes";
   }
 
   async function discardWithConfirm(entry: GitStatusEntry) {
     if (await onConfirmDiscard(entry.path)) await onDiscard(entry.path);
+  }
+
+  async function discardAllWithConfirm(paths: string[]) {
+    if (paths.length === 0) return;
+    if (await onConfirmDiscardAll(paths)) await onDiscardAll(paths);
   }
 
   function openEntry(entry: GitStatusEntry) {
@@ -167,7 +177,7 @@
           ? [
               {
                 id: "discard",
-                label: "Discard changes",
+                label: discardLabel(entry),
                 icon: "discard",
                 danger: true,
                 run: () => discardWithConfirm(entry),
@@ -195,7 +205,7 @@
     if (canDiscard(entry)) {
       items.push({
         id: "discard",
-        label: "Discard changes",
+        label: discardLabel(entry),
         icon: "discard",
         danger: true,
         run: () => discardWithConfirm(entry),
@@ -219,6 +229,12 @@
   function stageablePaths(section: GitStatusSection): string[] {
     return section.rows
       .filter((row) => canStage(row.entry))
+      .map((row) => row.entry.path);
+  }
+
+  function discardablePaths(section: GitStatusSection): string[] {
+    return section.rows
+      .filter((row) => canDiscard(row.entry))
       .map((row) => row.entry.path);
   }
 
@@ -289,6 +305,19 @@
                   {@render iconMinus()}
                 </button>
               {:else}
+                {#if discardablePaths(section).length > 0}
+                  <button
+                    type="button"
+                    class="git-group-action"
+                    title="Discard all changes (new files are deleted)"
+                    aria-label="Discard all changes"
+                    onclick={() => {
+                      void discardAllWithConfirm(discardablePaths(section));
+                    }}
+                  >
+                    {@render iconDiscard()}
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="git-group-action"
@@ -355,8 +384,8 @@
                       <button
                         type="button"
                         class="git-row-action"
-                        title={`Discard changes in ${row.entry.path}`}
-                        aria-label={`Discard changes in ${row.entry.path}`}
+                        title={`${discardLabel(row.entry)} in ${row.entry.path}`}
+                        aria-label={`${discardLabel(row.entry)} in ${row.entry.path}`}
                         onclick={() => void discardWithConfirm(row.entry)}
                       >
                         {@render iconDiscard()}
