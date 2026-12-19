@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "chinuu-desktop"
-version = "0.1.0"
+version = "0.1.6"
 dependencies = [
  "chinuu-core",
  "git2",
