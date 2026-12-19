@@ -23,8 +23,10 @@ export {
 export {
   fileLinkOpener,
   fileLinkResolver,
+  webLinkOpener,
   type FileLinkOpener,
   type FileLinkResolver,
+  type WebLinkOpener,
 } from "./features/links.ts";
 export {
   wikiLinkOpener,

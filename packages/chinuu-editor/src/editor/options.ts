@@ -2,7 +2,11 @@ import type { ViewUpdate } from "@codemirror/view";
 import type { ViewMode } from "../core/viewMode/viewMode.ts";
 import type { FrontmatterFieldSuggestion } from "../features/frontmatterCompletion.ts";
 import type { ImageOpener, ImageResolver } from "../features/images.ts";
-import type { FileLinkOpener, FileLinkResolver } from "../features/links.ts";
+import type {
+  FileLinkOpener,
+  FileLinkResolver,
+  WebLinkOpener,
+} from "../features/links.ts";
 import type { EditorFeature } from "../features/types.ts";
 import type {
   WikiLinkOpener,
@@ -125,6 +129,8 @@ export interface EditorOptions {
    * file link render as a link at all, since only then does a press have an owner.
    */
   readonly openFileLink?: FileLinkOpener;
+  /** Called when a web link is pressed, instead of letting the webview navigate. */
+  readonly openWebLink?: WebLinkOpener;
   /**
    * Supplies metadata fields for YAML frontmatter completion.
    *

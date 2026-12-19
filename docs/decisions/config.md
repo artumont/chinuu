@@ -1,14 +1,51 @@
 # Config
 
-How settings work.
+How settings are layered, persisted, and applied.
 
 ```mermaid
 flowchart LR
     D["Defaults"] --> U["User settings (localStorage)"] --> W["Workspace settings (.chinuu-workspace)"] --> E["Effective config"]
 ```
 
-- There are two layers with the same schema: user settings (stored in localStorage) and workspace settings (a .chinuu-workspace JSON file at the root of the opened folder, hidden from the file tree). The effective config is the user settings with the workspace file overriding anything it defines.
-- Layout changes update the user layout baseline and, while a workspace is open, the workspace file. New folders without a workspace layout inherit the latest user layout, while a workspace file that defines a layout overrides the user baseline.
-- The schema reserves a free-form plugins section. Future plugins will hang their settings there.
-- Autosave is on by default: it fires 800ms after you stop typing, and also when switching tabs, changing notes or losing window focus. There is a settings toggle for people who prefer to save manually.
-- The theme choice used to live under its own localStorage key; it migrates into the config store on first run.
+## Layers
+
+- **Defaults**: built-in `defaultConfig()` values.
+- **User settings**: stored in `localStorage` under `chinuu.config.v1`. They apply across all folders.
+- **Workspace settings**: stored in `.chinuu-workspace` at the open folder root. The file is hidden from the file tree.
+- **Effective config**: user settings with workspace keys overriding matching keys. Workspace values win per key, not per section.
+
+## Config sections
+
+| Section       | Keys                                                                         |
+| ------------- | ---------------------------------------------------------------------------- |
+| `appearance`  | `theme`                                                                      |
+| `editor`      | `defaultViewMode`, `defaultFocusMode`, `defaultTypewriterMode`, `vimEnabled` |
+| `files`       | `autosave.enabled`, `confirmOnDelete`, `defaultNewNoteExtension`, `pinned`   |
+| `layout`      | `zones`, `hiddenPanels`, `activePanels`, `widths`                            |
+| `keybindings` | `leader`, `timeoutMs`, `bindings`                                            |
+| `plugins`     | free-form record for future plugin settings                                  |
+
+`defaultFocusMode`, `defaultTypewriterMode`, and `vimEnabled` are reserved values shown as unavailable in settings until those editor modes exist. Vim keybindings are always installed.
+
+## Layout persistence
+
+- Layout changes update the user layout baseline and the open workspace file when a workspace is present.
+- New folders without a workspace layout inherit the latest user layout.
+- A workspace file with a layout overrides the user baseline.
+- Layout state includes side zones, panel order, hidden panels, active panel per zone, and side zone widths.
+
+## Autosave
+
+- Enabled by default.
+- Saves fire about 800 ms after typing stops and immediately on tab switch, note change, or window blur.
+- Disabling autosave switches to manual saves through `:w`, `Ctrl+S`, or the save command.
+
+## Workspace file behavior
+
+- Invalid `.chinuu-workspace` JSON falls back to user settings and reports the parse error in the UI.
+- A missing workspace file leaves the folder writable; the app creates the file when a setting changes.
+
+## Migration
+
+- The theme used to live under `chinuu.theme` and older config under `chinuu.config`.
+- On first run with the current config store, legacy values migrate into `chinuu.config.v1`.

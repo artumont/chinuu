@@ -4,10 +4,6 @@ Research specs produced for chinuu: a local-first, free, open-source, cross-plat
 
 ---
 
-
-
----
-
 # Typora feature/function spec for chinuu
 
 Baseline: public stable Typora 1.14.18. Official docs now also describe the 2.0.0 beta; beta-only behavior is quarantined in the final section and not treated as stable. Fit labels are chinuu-specific: **adopt**, **adapt**, **skip**.
@@ -187,6 +183,7 @@ Stable Typora is a hybrid live-rendered Markdown editor over plain local files, 
 | **Templates** (core)     | Insert reusable template snippets.             | Template folder setting; `{{title}}`, `{{date}}`, `{{time}}`, `{{date:format}}`; insert at cursor; current date/time commands; daily notes reuse date variables. [S22]                                                                                 | **Adapt** — template folder from app config; variables are file-local.            |
 | **Bases** (core)         | Database-like views over notes and properties. | View/edit/sort/filter/group files by properties; multiple views/layouts (table, cards); formulas; saved as `.base` or embedded code block. [S23]                                                                                                       | **Adapt** — query only opened folder/workspace; no implicit vault-wide dataset.   |
 | **Canvas** (core)        | Infinite 2D canvas of notes/media/links.       | `.canvas` open JSON Canvas format; note/media/web cards; labeled directed edges; text-only cards absent from Backlinks; embeddable in notes; PNG export desktop. [S24]                                                                                 | **Adapt** — JSON + relative note paths fit; large separate UI surface.            |
+|                          |                                                |                                                                                                                                                                                                                                                        |                                                                                   |
 
 ## Appearance
 

@@ -20,6 +20,7 @@
     moveNote,
     NOTE_COLORS,
     openDevtools,
+    openExternalUrl,
     openNote,
     renameFolder,
     renameNote,
@@ -275,6 +276,11 @@
         const path = resolveNoteDestination(url);
         if (path) void handleOpenPath(path);
       },
+      openWebLink: (url) => {
+        void openExternalUrl(url).catch((error: unknown) => {
+          errorMessage = `Could not open link: ${formatError(error)}`;
+        });
+      },
       openImage: (src) => {
         const path = resolveNoteDestination(src);
         if (path) void handleOpenPath(path);
@@ -299,6 +305,44 @@
       window.removeEventListener("resize", syncViewport);
       window.removeEventListener("blur", onWindowBlur);
       clearAutosaveTimer();
+    };
+  });
+
+  onMount(() => {
+    const handleLinkActivation = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.button !== 0 && event.button !== 1) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor || !anchor.closest(".editor-area")) return;
+      const href = anchor.getAttribute("href")?.trim();
+      if (!href) return;
+      if (/^(?:https?|mailto|tel):/i.test(href)) {
+        event.preventDefault();
+        event.stopPropagation();
+        void openExternalUrl(href).catch((error: unknown) => {
+          errorMessage = `Could not open link: ${formatError(error)}`;
+        });
+        return;
+      }
+      if (
+        href.startsWith("#") ||
+        /^(?:javascript|data|blob|asset):/i.test(href)
+      ) {
+        return;
+      }
+      const path = resolveNoteDestination(href);
+      if (!path) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void handleOpenPath(path);
+    };
+    document.addEventListener("click", handleLinkActivation);
+    document.addEventListener("auxclick", handleLinkActivation);
+    return () => {
+      document.removeEventListener("click", handleLinkActivation);
+      document.removeEventListener("auxclick", handleLinkActivation);
     };
   });
 
@@ -550,37 +594,66 @@
     await runGitOperation((root) => unstagePaths(root, paths));
   }
 
-  async function handleGitDiscard(path: string) {
-    const entry = gitEntries?.find((item) => item.path === path);
-    const absPath = entry?.absPath ?? path;
-    const openTab = findTab(absPath) ?? findTab(path);
-    const activeTabAffected =
-      openTab !== undefined && activeTabId === openTab.file.path;
-    if (activeTabAffected) clearAutosaveTimer();
-    const discarded = await runGitOperation((root) =>
-      discardChanges(root, path),
+  async function handleGitDiscardAll(paths: string[]) {
+    const unique = paths.filter(
+      (path, index, all) => all.indexOf(path) === index,
     );
+    if (unique.length === 0 || !fsIndex) return;
+    const root = fsIndex.rootPath;
+    const workspace = workspaceEpoch;
+    const currentEntries = new Map(
+      (gitEntries ?? []).map((entry) => [entry.path, entry]),
+    );
+    const activeTabAffected = tabs.some(
+      (tab) =>
+        tab.kind !== "settings" &&
+        unique.some((path) => {
+          const absPath = currentEntries.get(path)?.absPath ?? path;
+          return tab.file.path === absPath || tab.file.path === path;
+        }),
+    );
+    if (activeTabAffected) clearAutosaveTimer();
+    const discarded = await runGitOperation(async (operationRoot) => {
+      for (const path of unique) await discardChanges(operationRoot, path);
+    });
     if (!discarded) {
       if (activeTabAffected && activeNoteTab?.dirty) scheduleAutosave();
       return;
     }
-    const tab = findTab(absPath) ?? findTab(path);
-    if (!tab) return;
-    const epoch = stateEpoch;
-    try {
-      const note = await openNote(tab.file.path);
-      if (epoch !== stateEpoch) return;
-      const target = findTab(absPath) ?? findTab(path);
-      if (!target) return;
-      editorStates.delete(target.file.path);
-      target.file = note.file;
-      target.savedContent = note.content;
-      target.dirty = false;
-      if (activeTabId === target.file.path) showTabInEditor(target);
-    } catch (error) {
-      if (epoch !== stateEpoch) return;
-      errorMessage = formatError(error);
+    const deletedPaths: string[] = [];
+    for (const path of unique) {
+      const entry = currentEntries.get(path);
+      if (entry?.status === "untracked") {
+        deletedPaths.push(entry.absPath);
+        continue;
+      }
+      const absPath = entry?.absPath ?? path;
+      const tab = findTab(absPath) ?? findTab(path);
+      if (!tab || tab.kind !== "note") continue;
+      const epoch = stateEpoch;
+      try {
+        const note = await openNote(tab.file.path);
+        if (epoch !== stateEpoch) return;
+        const target = findTab(absPath) ?? findTab(path);
+        if (!target || target.kind !== "note") continue;
+        editorStates.delete(target.file.path);
+        target.file = note.file;
+        target.savedContent = note.content;
+        target.dirty = false;
+        if (activeTabId === target.file.path) showTabInEditor(target);
+      } catch (error) {
+        if (epoch !== stateEpoch) return;
+        errorMessage = formatError(error);
+      }
     }
+    for (const absPath of deletedPaths) forgetTabsForDeletedPath(absPath);
+    if (deletedPaths.length > 0) {
+      await refreshTreeAfterMutation(root, workspace);
+    }
+  }
+
+  async function handleGitDiscard(path: string) {
+    await handleGitDiscardAll([path]);
   }
 
   async function handleGitCommit(message: string): Promise<boolean> {
@@ -612,13 +685,45 @@
   }
 
   async function confirmDiscard(path: string): Promise<boolean> {
+    const entry = gitEntries?.find((item) => item.path === path);
+    const isNew = entry?.status === "untracked";
     try {
-      return await confirm(`Discard changes in ${path}?`, {
-        title: "Discard changes",
-        kind: "warning",
-        okLabel: "Discard",
-        cancelLabel: "Cancel",
-      });
+      return await confirm(
+        isNew ? `Delete new file ${path}?` : `Discard changes in ${path}?`,
+        {
+          title: isNew ? "Delete new file" : "Discard changes",
+          kind: "warning",
+          okLabel: isNew ? "Delete" : "Discard",
+          cancelLabel: "Cancel",
+        },
+      );
+    } catch (error) {
+      errorMessage = formatError(error);
+      return false;
+    }
+  }
+
+  async function confirmDiscardAll(paths: string[]): Promise<boolean> {
+    const entries = new Map(
+      (gitEntries ?? []).map((entry) => [entry.path, entry]),
+    );
+    const newCount = paths.filter(
+      (path) => entries.get(path)?.status === "untracked",
+    ).length;
+    const deletedNote =
+      newCount > 0
+        ? ` ${newCount} new ${newCount === 1 ? "file" : "files"} will be deleted.`
+        : "";
+    try {
+      return await confirm(
+        `Discard changes in ${paths.length} ${paths.length === 1 ? "file" : "files"}?${deletedNote}`,
+        {
+          title: "Discard all changes",
+          kind: "warning",
+          okLabel: "Discard all",
+          cancelLabel: "Cancel",
+        },
+      );
     } catch (error) {
       errorMessage = formatError(error);
       return false;
@@ -768,6 +873,15 @@
     }
   }
 
+  function noteFilenameWithExtension(name: string): string {
+    const trimmed = name.trim();
+    if (trimmed.length === 0) return trimmed;
+    if (trimmed.endsWith(".") || /\.[^./\\]+$/.test(trimmed)) return trimmed;
+    const configured = config.files.defaultNewNoteExtension.trim();
+    const extension = configured.replace(/^\.+/, "") || "md";
+    return `${trimmed}.${extension}`;
+  }
+
   async function createTreeFile(
     dir: string,
     name: string,
@@ -777,7 +891,7 @@
     const workspace = workspaceEpoch;
     return withAutosavePaused(async () => {
       try {
-        const created = await createNote(dir, name);
+        const created = await createNote(dir, noteFilenameWithExtension(name));
         if (!isCurrentWorkspace(root, workspace)) return null;
         errorMessage = null;
         if (!(await refreshTreeAfterMutation(root, workspace))) return null;
@@ -932,42 +1046,9 @@
     errorMessage = message;
   }
 
-  function nextNoteFilename(dir: string): string {
-    const names: string[] = [];
-    if (fsIndex) {
-      for (const node of Object.values(fsIndex.flatIndex)) {
-        if ("Folder" in node && node.Folder.path === dir) {
-          for (const child of node.Folder.children) names.push(child.name);
-          break;
-        }
-      }
-    }
-    const configured = config.files.defaultNewNoteExtension.trim();
-    const extension = configured.replace(/^\.+/, "") || "md";
-    const base = "Untitled";
-    let candidate = `${base}.${extension}`;
-    let counter = 2;
-    while (names.includes(candidate)) {
-      candidate = `${base} ${counter}.${extension}`;
-      counter += 1;
-    }
-    return candidate;
-  }
-
   async function handleCreateNote(dir: string) {
     if (!fsIndex) return;
-    const root = fsIndex.rootPath;
-    const workspace = workspaceEpoch;
-    try {
-      const created = await createNote(dir, nextNoteFilename(dir));
-      if (!isCurrentWorkspace(root, workspace)) return;
-      errorMessage = null;
-      if (!(await refreshTreeAfterMutation(root, workspace))) return;
-      await handleOpenPath(created.path);
-    } catch (error) {
-      if (!isCurrentWorkspace(root, workspace)) return;
-      errorMessage = formatError(error);
-    }
+    await startTreeNewNote(dir);
   }
 
   async function openFolderDialog() {
@@ -1940,10 +2021,18 @@
     settingsTab?.showKeybindings();
   }
 
-  async function startTreeNewNote() {
+  async function startTreeNewNote(dir?: string) {
     if (!folderTree) return;
     await focusExistingPanel("files");
-    layout.getPanelHandle("files")?.startNewNote?.();
+    const handle = layout.getPanelHandle("files");
+    if (dir) handle?.startNewNoteIn?.(dir);
+    else handle?.startNewNote?.();
+  }
+
+  async function startTreeRename(path: string) {
+    if (!folderTree) return;
+    await focusExistingPanel("files");
+    layout.getPanelHandle("files")?.startRename?.(path);
   }
 
   async function showTreeKeybindings() {
@@ -2519,8 +2608,10 @@
         onStage={handleGitStage}
         onUnstage={handleGitUnstage}
         onDiscard={handleGitDiscard}
+        onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
         onNewNote={handleCreateNote}
+        onStartRename={startTreeRename}
         onCopy={copyToClipboard}
         onCreateFile={createTreeFile}
         onCreateFolder={createTreeFolder}
@@ -2530,6 +2621,7 @@
         onPaste={pasteTreeEntry}
         onTreeError={handleTreeError}
         onConfirmDiscard={confirmDiscard}
+        onConfirmDiscardAll={confirmDiscardAll}
         onRefresh={refreshActiveTab}
         onOpenFolder={openFolderDialog}
         onFocusPanel={handleFocusPanel}
@@ -2658,8 +2750,10 @@
         onStage={handleGitStage}
         onUnstage={handleGitUnstage}
         onDiscard={handleGitDiscard}
+        onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
         onNewNote={handleCreateNote}
+        onStartRename={startTreeRename}
         onCopy={copyToClipboard}
         onCreateFile={createTreeFile}
         onCreateFolder={createTreeFolder}
@@ -2669,6 +2763,7 @@
         onPaste={pasteTreeEntry}
         onTreeError={handleTreeError}
         onConfirmDiscard={confirmDiscard}
+        onConfirmDiscardAll={confirmDiscardAll}
         onRefresh={refreshActiveTab}
         onOpenFolder={openFolderDialog}
         onFocusPanel={handleFocusPanel}

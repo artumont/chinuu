@@ -1,19 +1,56 @@
 # Architecture
 
-How the app is put together.
+How the desktop app, editor package, API layer, and Rust core fit together.
 
 ```mermaid
 flowchart LR
-    UI["Svelte app (apps/desktop)"] --> API["@chinuu/api (typed bindings)"] --> CMD["Rust commands (desktop crate)"]
-    CMD --> CORE["chinuu-core fileio"] --> FS[("files on disk")]
-    CMD --> GIT["git2 status"]
+    UI["apps/desktop (Svelte 5)"] --> API["@chinuu/api (typed bindings)"]
     UI --> ED["@chinuu/editor (CodeMirror 6 + vim)"]
+    API --> CMD["Rust commands (Tauri)"]
+    CMD --> CORE["chinuu-core (file I/O)"]
+    CORE --> FS[("files on disk")]
+    CMD --> GIT["git2 status"]
 ```
 
-- The desktop app is Tauri 2 with a Svelte 5 + Vite frontend (apps/desktop). The editor is its own CodeMirror 6 package (@chinuu/editor), and all file operations go through the Rust core (chinuu-core).
-- The Rust layer exposes thin commands over the core. Data crosses to the frontend as camelCase JSON, and every error arrives as a simple { kind, message } object the UI can match on.
-- Every file gets an id: a UUIDv5 derived from its canonical absolute path. Writer and indexer agree on it, so a note opened from the editor and the same note found by indexing always share the same id.
-- Saving a note writes to a temporary sibling file first and then renames it onto the real one. A crash or a full disk mid-save never destroys the original content.
-- The folder index respects .gitignore even when the folder is not a git repository, and skips hidden files and symlinks.
-- Local images render through Tauri's asset protocol (scope open to any path, since the whole product is about opening arbitrary folders) plus a resolver that joins relative paths against the open note's folder. Remote, data: and blob: images stay allowed by the CSP.
-- Git status runs in the desktop crate with git2, not in the core. When a file is both staged and modified, the working tree state wins, because that is what the user needs to act on next.
+## Packages
+
+| Path                     | Package          | Role                                                                                                        |
+| ------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `apps/desktop`           | `desktop`        | Tauri 2 shell with Svelte 5 + Vite frontend, panels, tabs, workspace state, command palette, settings       |
+| `packages/chinuu-editor` | `@chinuu/editor` | CodeMirror 6 Markdown editor, live preview decorations, vim keymap, images, links, math, Mermaid, themes    |
+| `packages/chinuu-api`    | `@chinuu/api`    | Typed Tauri command wrappers, shared data contracts, command registry, keybinding model, metadata registry  |
+| `packages/chinuu-core`   | `chinuu-core`    | Rust file I/O core for reading, writing, indexing, renaming, moving, copying, importing, and deleting files |
+
+## Frontend to backend
+
+- The Svelte app calls Rust commands through `invoke` wrappers in `@chinuu/api`.
+- Data crosses the boundary as camelCase JSON.
+- Errors cross as `{ kind, message }` objects that the UI matches on.
+- The editor package knows nothing about the filesystem or Tauri. The desktop app supplies resolvers and openers for images, wiki links, and file links.
+
+## File identity and writes
+
+- Every file and folder gets a UUIDv5 derived from its canonical absolute path. The writer and indexer use the same namespace, so the same path always gets the same id.
+- Saving writes to a temporary sibling file first, then renames it over the target. A crash or full disk mid-save leaves the previous file intact.
+- The core separates `read_string` from `read_bytes`. Binary files such as images are not decoded as UTF-8 text.
+
+## Indexing
+
+- `index_folder` walks a folder into a flat index keyed by file id.
+- The walker respects `.gitignore` even outside a git repository, and skips hidden files and symlinks.
+- The file tree and file manager read from the same index.
+
+## Images and drag and drop
+
+- The editor parses both Markdown image syntax and wiki image embeds (`![[image.png]]`, `![[image.png|alt]]`).
+- Image destinations resolve relative to the open note first, then fall back to `<noteDir>/media/<name>` when that file exists.
+- Local images load through Tauri's asset protocol using `convertFileSrc`. The CSP also permits remote, `data:`, and `blob:` images.
+- Opening an image file uses `file_metadata` and an asset-backed image preview tab instead of loading it through `open_note`.
+- Native drag and drop uses Tauri's `onDragDropEvent`, maps the drop point to a CodeMirror document position, and inserts the resulting Markdown at the caret.
+- External images are copied into `<noteDir>/media` by `import_media` with collision-safe names. Existing workspace images are referenced in place. Other files insert encoded Markdown reference links.
+
+## Git
+
+- Git status runs in the desktop crate with `git2`, not in `chinuu-core`.
+- Staged and working tree states are reported separately. When a file has both, the working tree state takes precedence.
+- The Git panel exposes status entries and commit actions for the open folder.

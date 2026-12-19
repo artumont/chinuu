@@ -26,8 +26,10 @@ export interface PanelRegistration {
 
 export interface PanelHandle {
   focus?: () => void;
-  startNewNote?: () => void;
-  showHelp?: () => void;
+  readonly startNewNote?: () => void;
+  readonly startNewNoteIn?: (dir: string) => void;
+  readonly startRename?: (path: string) => void;
+  readonly showHelp?: () => void;
   select?: (index: number) => void;
   selectNext?: () => void;
   selectPrevious?: () => void;

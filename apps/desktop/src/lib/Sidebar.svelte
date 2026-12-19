@@ -21,8 +21,10 @@
     onStage,
     onUnstage,
     onDiscard,
+    onDiscardAll,
     onCommit,
     onNewNote,
+    onStartRename,
     onCopy,
     onCreateFile,
     onCreateFolder,
@@ -32,6 +34,7 @@
     onPaste,
     onTreeError,
     onConfirmDiscard,
+    onConfirmDiscardAll,
     onRefresh,
     onOpenFolder,
     onFocusPanel,
@@ -50,8 +53,10 @@
     onStage: (paths: string[]) => void | Promise<void>;
     onUnstage: (paths: string[]) => void | Promise<void>;
     onDiscard: (path: string) => void | Promise<void>;
+    onDiscardAll: (paths: string[]) => void | Promise<void>;
     onCommit: (message: string) => Promise<boolean>;
     onNewNote: (dir: string) => void | Promise<void>;
+    onStartRename: (path: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
     onCreateFile: (dir: string, name: string) => Promise<string | null>;
     onCreateFolder: (dir: string, name: string) => Promise<string | null>;
@@ -69,6 +74,7 @@
     ) => Promise<string | null>;
     onTreeError: (message: string) => void;
     onConfirmDiscard: (path: string) => Promise<boolean>;
+    onConfirmDiscardAll: (paths: string[]) => Promise<boolean>;
     onRefresh: () => void | Promise<void>;
     onOpenFolder: () => void | Promise<void>;
     onFocusPanel: (panelId: string) => void;
@@ -95,7 +101,6 @@
           node: folderTree,
           onOpenFile,
           onConfigureMetadata,
-          onNewNote,
           onCopy,
           onCreateFile,
           onCreateFolder,
@@ -116,8 +121,10 @@
           onStage,
           onUnstage,
           onDiscard,
+          onDiscardAll,
           onCommit,
           onConfirmDiscard,
+          onConfirmDiscardAll,
           onCopy,
         };
       case "manager":
@@ -128,7 +135,10 @@
           onOpenFile,
           onConfigureMetadata,
           onNewNote,
+          onStartRename,
           onCopy,
+          onTrash,
+          onDeletePermanently,
           onRefresh,
           onError: onTreeError,
         };

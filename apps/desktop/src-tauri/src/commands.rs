@@ -55,6 +55,52 @@ pub fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn is_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control()) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), ChinuuErrorDto> {
+    let url = url.trim();
+    if !is_external_url(url) {
+        return Err(ChinuuErrorDto {
+            kind: "invalid".to_string(),
+            message: format!("unsupported external URL: {url}"),
+        });
+    }
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(url);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map_err(|err| ChinuuErrorDto {
+        kind: "io".to_string(),
+        message: format!("failed to open external URL: {err}"),
+    })?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn index_folder(root: String) -> Result<types::FsIndex, ChinuuErrorDto> {
     indexer::index(root).map_err(ChinuuErrorDto::from)
@@ -329,8 +375,15 @@ pub fn unstage_paths(root: String, paths: Vec<String>) -> Result<(), ChinuuError
 
 #[tauri::command]
 pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto> {
-    let (repository, _workdir) = open_repository(&root)?;
+    let (repository, workdir) = open_repository(&root)?;
     let relative = std::path::Path::new(&path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(git_error(format!("path escapes repository: {path}")));
+    }
     let status = repository.status_file(relative).map_err(|err| {
         git_error(format!(
             "failed to read status for {path}: {}",
@@ -339,9 +392,12 @@ pub fn discard_changes(root: String, path: String) -> Result<(), ChinuuErrorDto>
     })?;
     let index = repository.index()?;
     if status.contains(Status::WT_NEW) || index.get_path(relative, 0).is_none() {
-        return Err(git_error(format!(
-            "cannot discard changes for untracked file: {path}"
-        )));
+        let target = workdir.join(relative);
+        match std::fs::remove_file(&target) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(ChinuuErrorDto::from(ChinuuFileIoError::io(&target, err))),
+        }
     }
     let mut checkout = CheckoutBuilder::new();
     checkout.path(path).force();
@@ -665,6 +721,17 @@ mod tests {
         assert_eq!(file.name, "photo.jpg");
         assert_eq!(file.path, fs::canonicalize(&image).unwrap());
         assert_eq!(file.size, 4);
+    }
+
+    #[test]
+    fn external_url_validation_accepts_browser_schemes() {
+        assert!(is_external_url("https://example.com/path?q=1"));
+        assert!(is_external_url("http://localhost:5173"));
+        assert!(is_external_url("mailto:test@example.com"));
+        assert!(is_external_url("tel:+123456789"));
+        assert!(!is_external_url("javascript:alert(1)"));
+        assert!(!is_external_url("file:///etc/passwd"));
+        assert!(!is_external_url(""));
     }
 
     #[test]
@@ -995,24 +1062,19 @@ mod tests {
     }
 
     #[test]
-    fn discard_changes_rejects_untracked_file() {
+    fn discard_changes_deletes_untracked_file() {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         fs::write(dir.path().join("tracked.md"), "tracked").unwrap();
         commit_all(&repo, "initial");
         fs::write(dir.path().join("untracked.md"), "new").unwrap();
 
-        let err = discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap_err();
+        discard_changes(path_string(dir.path()), "untracked.md".to_string()).unwrap();
 
-        assert_eq!(err.kind, "git");
-        assert!(
-            err.message.contains("untracked"),
-            "unexpected message: {}",
-            err.message
-        );
+        assert!(!dir.path().join("untracked.md").exists());
         assert_eq!(
-            fs::read_to_string(dir.path().join("untracked.md")).unwrap(),
-            "new"
+            fs::read_to_string(dir.path().join("tracked.md")).unwrap(),
+            "tracked"
         );
     }
 

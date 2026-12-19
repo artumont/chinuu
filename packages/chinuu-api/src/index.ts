@@ -30,7 +30,7 @@ export {
   unstagePaths,
 } from "./files";
 
-export { openDevtools } from "./devtools";
+export { openDevtools, openExternalUrl } from "./devtools";
 
 export type {
   ChinuuCommand,

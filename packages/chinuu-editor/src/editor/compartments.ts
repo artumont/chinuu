@@ -8,7 +8,11 @@ import {
   inlineRulesFor,
   markdownSupportFor,
 } from "../features/index.ts";
-import { fileLinkOpener, fileLinkResolver } from "../features/links.ts";
+import {
+  fileLinkOpener,
+  fileLinkResolver,
+  webLinkOpener,
+} from "../features/links.ts";
 import type { EditorFeature } from "../features/types.ts";
 import { wikiLinkOpener, wikiLinkResolver } from "../features/wikiLinks.ts";
 import {
@@ -94,6 +98,9 @@ export const hostFacetExtensions = (options: EditorOptions): Extension[] => {
   }
   if (options.openFileLink) {
     extensions.push(fileLinkOpener.of(options.openFileLink));
+  }
+  if (options.openWebLink) {
+    extensions.push(webLinkOpener.of(options.openWebLink));
   }
   if (options.frontmatterFieldProvider || options.frontmatterIconOptions) {
     extensions.push(
