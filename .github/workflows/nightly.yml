@@ -98,7 +98,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
+          tauriScript: pnpm --filter desktop exec tauri
           releaseId: ${{ needs.prepare.outputs.release_id }}
           tagName: nightly
           prerelease: true
-          uploadUpdaterJson: false
+          includeUpdaterJson: false
