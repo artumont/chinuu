@@ -2,7 +2,10 @@
   import type { GitStatusEntry } from "@chinuu/api";
   import FileIcon from "../icons/FileIcon.svelte";
   import { iconDiscard, iconGitBranch, iconMinus, iconPlus } from "../icons/ui";
-  import { openContextMenu } from "./contextMenu.svelte.ts";
+  import {
+    openContextMenu,
+    type ContextMenuItem,
+  } from "./contextMenu.svelte.ts";
 
   type GitGroupId = "staged" | "changes";
 
@@ -157,6 +160,7 @@
         {
           id: "unstage",
           label: "Unstage",
+          icon: "minus",
           run: () => onUnstage([entry.path]),
         },
         ...(canDiscard(entry)
@@ -164,6 +168,7 @@
               {
                 id: "discard",
                 label: "Discard changes",
+                icon: "discard",
                 danger: true,
                 run: () => discardWithConfirm(entry),
               },
@@ -172,16 +177,18 @@
         {
           id: "copy-path",
           label: "Copy path",
+          icon: "copy-path",
           run: () => onCopy(entry.absPath, "path"),
         },
       ]);
       return;
     }
-    const items = [];
+    const items: ContextMenuItem[] = [];
     if (canStage(entry)) {
       items.push({
         id: "stage",
         label: "Stage",
+        icon: "plus",
         run: () => onStage([entry.path]),
       });
     }
@@ -189,6 +196,7 @@
       items.push({
         id: "discard",
         label: "Discard changes",
+        icon: "discard",
         danger: true,
         run: () => discardWithConfirm(entry),
       });
@@ -196,6 +204,7 @@
     items.push({
       id: "copy-path",
       label: "Copy path",
+      icon: "copy-path",
       run: () => onCopy(entry.absPath, "path"),
     });
     openContextMenu(event, items);

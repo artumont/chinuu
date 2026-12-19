@@ -1,15 +1,12 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { uiIcon } from "../icons/ui";
   import { contextMenu, type ContextMenuItem } from "./contextMenu.svelte.ts";
 
   let menuElement = $state<HTMLDivElement | null>(null);
   let positionX = $state(0);
   let positionY = $state(0);
-  let selectedIndex = $state(0);
-
-  function firstEnabledIndex(items: readonly ContextMenuItem[]): number {
-    return items.findIndex((item) => !item.disabled && !item.separator);
-  }
+  let selectedIndex = $state(-1);
 
   function clampPosition() {
     if (!menuElement) return;
@@ -38,9 +35,14 @@
       .map((item, index) => ({ item, index }))
       .filter(({ item }) => !item.disabled && !item.separator)
       .map(({ index }) => index);
+    if (enabled.length === 0) return;
     const current = enabled.indexOf(selectedIndex);
     const next =
-      current === -1 ? 0 : (current + delta + enabled.length) % enabled.length;
+      current === -1
+        ? delta > 0
+          ? 0
+          : enabled.length - 1
+        : (current + delta + enabled.length) % enabled.length;
     const target = enabled[next];
     if (target !== undefined) focusIndex(target);
   }
@@ -96,14 +98,13 @@
     if (!contextMenu.open) return;
     const x = contextMenu.x;
     const y = contextMenu.y;
-    const initial = firstEnabledIndex(contextMenu.items);
     positionX = x;
     positionY = y;
-    selectedIndex = initial;
+    selectedIndex = -1;
     void tick().then(() => {
       if (!contextMenu.open) return;
       clampPosition();
-      if (initial >= 0) focusIndex(initial);
+      menuElement?.focus({ preventScroll: true });
     });
   });
 
@@ -149,6 +150,7 @@
     oncontextmenu={(event) => event.preventDefault()}
   >
     {#each contextMenu.items as item, index (item.id)}
+      {@const Icon = item.icon ? uiIcon(item.icon) : null}
       {#if item.separator}
         <div class="context-menu-separator" role="separator"></div>
       {:else}
@@ -162,8 +164,16 @@
           onfocus={() => {
             if (!item.disabled) selectedIndex = index;
           }}
+          onpointerenter={() => {
+            if (!item.disabled) selectedIndex = index;
+          }}
           onclick={() => activateItem(item)}
         >
+          {#if Icon}
+            <span class="context-menu-icon" aria-hidden="true">
+              {@render Icon()}
+            </span>
+          {/if}
           <span class="context-menu-label">{item.label}</span>
           {#if item.hint}
             <span class="context-menu-hint">{item.hint}</span>

@@ -24,6 +24,8 @@ export interface AppCommandHandlers {
   refreshFolder: () => void | Promise<void>;
   focusFiles: () => void | Promise<void>;
   focusGit: () => void | Promise<void>;
+  toggleFileManager: () => void | Promise<void>;
+  openDevtools: () => void | Promise<void>;
   clearSearchHighlight: () => void;
   toggleReadingView: () => void;
 }
@@ -131,6 +133,20 @@ export function registerAppCommands(handlers: AppCommandHandlers): () => void {
       name: "Focus git",
       description: "Focus the Git panel",
       run: handlers.focusGit,
+    },
+    {
+      id: "toggle-file-manager",
+      name: "Toggle file manager mode",
+      aliases: ["fm", "manager"],
+      description: "Switch between the Files sidebar and the file manager view",
+      run: handlers.toggleFileManager,
+    },
+    {
+      id: "open-devtools",
+      name: "Open developer tools",
+      aliases: ["devtools", "inspect", "dev", "console"],
+      description: "Open the web inspector for this window",
+      run: handlers.openDevtools,
     },
     {
       id: "clear-search-highlight",

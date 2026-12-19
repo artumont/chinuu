@@ -1,5 +1,6 @@
 import { Compartment, type Extension } from "@codemirror/state";
 import { markdownSupport } from "../core/extensions.ts";
+import { frontmatterCompletionConfig } from "../features/frontmatterCompletion.ts";
 import { imageResolver } from "../features/images.ts";
 import {
   blockRulesFor,
@@ -90,6 +91,18 @@ export const hostFacetExtensions = (options: EditorOptions): Extension[] => {
   }
   if (options.openFileLink) {
     extensions.push(fileLinkOpener.of(options.openFileLink));
+  }
+  if (options.frontmatterFieldProvider || options.frontmatterIconOptions) {
+    extensions.push(
+      frontmatterCompletionConfig.of({
+        ...(options.frontmatterFieldProvider
+          ? { fieldProvider: options.frontmatterFieldProvider }
+          : {}),
+        ...(options.frontmatterIconOptions
+          ? { iconOptions: options.frontmatterIconOptions }
+          : {}),
+      }),
+    );
   }
 
   return extensions;

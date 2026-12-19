@@ -10,6 +10,8 @@ export interface MenuItem {
   /** Stable id, also used by the test page to activate an item. */
   readonly id: string;
   readonly label: string;
+  /** Inline SVG path data for the item's leading icon, drawn at 16x16. */
+  readonly icon?: readonly string[];
   /** Right-aligned hint, normally the marker the item applies. */
   readonly hint?: string;
   run(context: MenuContext): void;

@@ -4,6 +4,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { markdownTables } from "codemirror-markdown-tables";
 import { v } from "../theme/tokens.ts";
+import { tableCellFormatting } from "./tableCellFormatting.ts";
 import type { EditorFeature } from "./types.ts";
 
 /**
@@ -45,15 +46,38 @@ const tableVariables = EditorView.theme({
   },
 });
 
+/**
+ * The library draws its bottom/right append handles with three-dot grips, which
+ * read as a drag handle rather than an add button. Replace the glyph with a
+ * `+` in the handle's own colour, keeping the library's hit area and drag
+ * behaviour. The bottom-right handle has no grip SVG, so painting the handle
+ * itself covers all three append controls.
+ */
+const tableControlStyles = EditorView.theme({
+  ".tbl-handle[data-type='table']": {
+    backgroundImage:
+      "linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor)",
+    backgroundSize: "9px 2px, 2px 9px",
+    backgroundPosition: "center, center",
+    backgroundRepeat: "no-repeat",
+  },
+  ".tbl-handle[data-type='table'] .tbl-handle-grip": {
+    display: "none",
+  },
+});
+
 export const tablesFeature: EditorFeature = {
   id: "tables",
   extensions: [
     tableVariables,
+    tableControlStyles,
     markdownTables({
       // The cell editor is a separate CodeMirror instance and inherits nothing.
       // `defaultKeymap` is what makes the usual shortcuts act on the cell's text
-      // rather than the whole document.
-      extensions: [keymap.of([...defaultKeymap])],
+      // rather than the whole document. `tableCellFormatting` fills the gap the
+      // root live-preview rules leave: without it cell markdown keeps its
+      // literal `**` / `*` / `~~` / backtick markers and stays unstyled.
+      extensions: [keymap.of([...defaultKeymap]), tableCellFormatting],
       // History and search should act on the document, not on one cell.
       globalKeyBindings: [...historyKeymap, ...searchKeymap],
       // Cell text is parsed on its own; GFM keeps it consistent with the root

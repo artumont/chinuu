@@ -14,8 +14,9 @@ export const CLASS = {
   codeOpen: "cm-md-code-open",
   /** A code line carrying a number in its left gutter. */
   codeLine: "cm-md-code-line",
-  // No table classes: `codemirror-markdown-tables` owns the table's DOM, and
-  // themes it through its own `--tbl-theme-*` / `--tbl-style-*` variables.
+  // Normal GFM tables have no classes here: `codemirror-markdown-tables` owns
+  // their DOM and themes them through its own `--tbl-theme-*` / `--tbl-style-*`
+  // variables. The metadata table uses the dedicated classes below.
   /** Rendered inline math. */
   math: "cm-md-math",
   /** The `<a>` standing in for a `Link`. */
@@ -61,6 +62,8 @@ export const CLASS = {
   menuItem: "cm-md-menu-item",
   /** Keyboard-selected item in an open flyout. */
   menuItemActive: "cm-md-menu-item-active",
+  /** Leading icon slot on an item. */
+  menuItemIcon: "cm-md-menu-item-icon",
   menuLabel: "cm-md-menu-label",
   /** Right-aligned marker hint, e.g. `**`. */
   menuHint: "cm-md-menu-hint",
@@ -68,6 +71,46 @@ export const CLASS = {
   rule: "cm-md-rule",
   /** The element drawn in place of `---`. */
   horizontalRule: "cm-md-hr",
+  /** The Obsidian-style frontmatter properties panel. */
+  frontmatter: "cm-md-frontmatter",
+  /** The rows inside the properties panel. */
+  frontmatterList: "cm-md-frontmatter-list",
+  frontmatterRow: "cm-md-frontmatter-row",
+  frontmatterKey: "cm-md-frontmatter-key",
+  frontmatterValue: "cm-md-frontmatter-value",
+  /** Inline wrapping row used for `tags` and other tag-like lists. */
+  frontmatterTags: "cm-md-frontmatter-tags",
+  /** Vertical stack used for ordinary list properties. */
+  frontmatterItems: "cm-md-frontmatter-items",
+  frontmatterChip: "cm-md-frontmatter-chip",
+  frontmatterTag: "cm-md-frontmatter-tag",
+  frontmatterLink: "cm-md-frontmatter-link",
+  frontmatterCheckbox: "cm-md-frontmatter-checkbox",
+  frontmatterMap: "cm-md-frontmatter-map",
+  frontmatterMapRow: "cm-md-frontmatter-map-row",
+  frontmatterMapKey: "cm-md-frontmatter-map-key",
+  frontmatterEmpty: "cm-md-frontmatter-empty",
+  frontmatterRaw: "cm-md-frontmatter-raw",
+  /** Applied to the raw YAML lines while the caret is inside frontmatter. */
+  frontmatterSource: "cm-md-frontmatter-source",
+  /** Read-only renderer for a Property / Value metadata table. */
+  metadataTable: "cm-md-metadata-table",
+  metadataTableList: "cm-md-metadata-table-list",
+  metadataTableRow: "cm-md-metadata-table-row",
+  metadataTableKey: "cm-md-metadata-table-key",
+  metadataTableValue: "cm-md-metadata-table-value",
+  metadataTableTags: "cm-md-metadata-table-tags",
+  metadataTableTag: "cm-md-metadata-table-tag",
+  metadataTableLink: "cm-md-metadata-table-link",
+  metadataTableItems: "cm-md-metadata-table-items",
+  metadataTableItem: "cm-md-metadata-table-item",
+  metadataTableBoolean: "cm-md-metadata-table-boolean",
+  metadataTableNumber: "cm-md-metadata-table-number",
+  metadataTableColor: "cm-md-metadata-table-color",
+  metadataTableIcon: "cm-md-metadata-table-icon",
+  metadataTableEmpty: "cm-md-metadata-table-empty",
+  /** Applied to the raw table lines while the caret is inside the table. */
+  metadataTableSource: "cm-md-metadata-table-source",
   inlineCode: "cm-md-inline-code",
   h1: "cm-md-h1",
   h2: "cm-md-h2",

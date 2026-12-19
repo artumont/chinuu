@@ -28,6 +28,14 @@ export {
   type WikiLinkResolver,
 } from "./features/wikiLinks.ts";
 export type { EditorFeature } from "./features/types.ts";
+export type { FrontmatterFieldSuggestion } from "./features/frontmatterCompletion.ts";
+export {
+  findFrontmatter,
+  parseFrontmatter,
+  type FrontmatterBlock,
+  type FrontmatterEntry,
+  type FrontmatterValue,
+} from "./core/frontmatter.ts";
 
 // Feature authors need these: a rule plus the decoration helpers to build one.
 export { hidden, lineClass, markClass } from "./livePreview/decorations.ts";

@@ -6,8 +6,8 @@ import type { MenuSection } from "./types.ts";
 /**
  * A right-click menu built from the feature set's sections.
  *
- * Takes over `contextmenu` inside the editor only, and only when there is
- * something to show with no items the browser's own menu is left alone.
+ * Suppresses the browser's native `contextmenu` inside the editor and opens
+ * the feature menu only when there is something to show.
  */
 export const contextMenu = (sections: readonly MenuSection[]): Extension => {
   // Keyed by view: the extension object is shared between editors, the elements
@@ -44,12 +44,11 @@ export const contextMenu = (sections: readonly MenuSection[]): Extension => {
 
     EditorView.domEventHandlers({
       contextmenu(event, view) {
-        const controller = controllers.get(view);
-        if (!controller || controller.isEmpty) return false;
-        // Read-only modes keep the browser's own menu, which at least offers
-        // copy. Showing actions that cannot run would be worse than nothing.
-        if (view.state.readOnly) return false;
         event.preventDefault();
+        const controller = controllers.get(view);
+        if (!controller || controller.isEmpty) return true;
+        // Read-only modes show no actions; the native menu stays suppressed.
+        if (view.state.readOnly) return true;
         controller.openAt(event.clientX, event.clientY);
         return true;
       },

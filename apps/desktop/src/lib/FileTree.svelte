@@ -92,6 +92,7 @@
   const {
     node,
     onOpenFile,
+    onConfigureMetadata,
     onNewNote,
     onCopy,
     onCreateFile,
@@ -105,6 +106,7 @@
   }: {
     node: FolderTree;
     onOpenFile: (file: ChinuuFile) => void;
+    onConfigureMetadata: (path: string) => void;
     onNewNote: (dir: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
     onCreateFile: (dir: string, name: string) => Promise<string | null>;
@@ -585,22 +587,37 @@
         {
           id: "open",
           label: "Open",
+          icon: "file-text",
           run: () => onOpenFile(row.file),
         },
         {
           id: "new-note-in-folder",
           label: "New note in this folder",
+          icon: "new-file",
           run: () => onNewNote(row.parentPath),
         },
         {
           id: "copy-path",
           label: "Copy path",
+          icon: "copy-path",
           run: () => onCopy(row.path, "path"),
         },
         {
           id: "copy-name",
           label: "Copy name",
+          icon: "copy",
           run: () => onCopy(row.name, "name"),
+        },
+        {
+          id: "configure-metadata-separator",
+          label: "",
+          separator: true,
+        },
+        {
+          id: "configure-note-metadata",
+          label: "Configure metadata",
+          icon: "properties",
+          run: () => onConfigureMetadata(row.path),
         },
       ]);
       return;
@@ -609,11 +626,13 @@
       {
         id: "new-note-here",
         label: "New note here",
+        icon: "new-file",
         run: () => onNewNote(row.path),
       },
       {
         id: "copy-path",
         label: "Copy path",
+        icon: "copy-path",
         run: () => onCopy(row.path, "path"),
       },
     ]);

@@ -11,9 +11,12 @@
     createNote,
     deletePermanently,
     discardChanges,
+    getMetadataFields,
     gitStatus,
     indexFolder,
     moveNote,
+    NOTE_COLORS,
+    openDevtools,
     openNote,
     renameFolder,
     renameNote,
@@ -25,6 +28,8 @@
     type ChinuuFile,
     type ChinuuFsIndex,
     type GitStatusEntry,
+    type KeyMode,
+    type KeyScope,
   } from "@chinuu/api";
   import {
     builtinThemes,
@@ -34,6 +39,7 @@
     type EditorHandle,
   } from "@chinuu/editor";
   import { iconClose } from "./icons/ui";
+  import { NOTE_ICON_IDS } from "./icons/noteIcons";
   import packageJson from "../package.json";
   import "./lib/panels";
   import {
@@ -53,6 +59,11 @@
   } from "./lib/contextMenu.svelte.ts";
   import { registerAppCommands } from "./lib/appCommands";
   import { installPanelFocus, isPanelFocusChord } from "./lib/panelFocus";
+  import {
+    installKeybindingRuntime,
+    isKeybindingEngineSuspended,
+    type KeybindingRuntimeController,
+  } from "./lib/keybindingRuntime";
   import { buildFolderTree, findFileByPath } from "./lib/tree";
   import { resolveNoteImagePath } from "./lib/noteImages";
   import { ICON_COLOR_NAMES, iconPaletteFor } from "./lib/iconColors";
@@ -62,6 +73,7 @@
     loadWorkspaceConfig,
   } from "./lib/config.svelte.ts";
   import SettingsTab from "./lib/SettingsTab.svelte";
+  import NoteMetadataModal from "./lib/NoteMetadataModal.svelte";
 
   const AUTOSAVE_DELAY_MS = 800;
   const SETTINGS_TAB_ID = "__chinuu_settings__";
@@ -107,7 +119,12 @@
 
   let focusedPanelId = $state<string | null>(layout.firstSidePanelId());
   let paletteOpen = $state(false);
-  let settingsTab = $state<{ showAppearance: () => void } | null>(null);
+  let metadataModalPath = $state<string | null>(null);
+  let keybindingRuntime: KeybindingRuntimeController | null = null;
+  let settingsTab = $state<{
+    showAppearance: () => void;
+    showKeybindings: () => void;
+  } | null>(null);
   let readingMode = $state(config.editor.defaultViewMode === "reading");
   let startScreen = $state<{
     selectNext: () => void;
@@ -195,6 +212,22 @@
       theme: activeTheme,
       mode: readingMode ? "reading" : "live",
       onExPrompt: openCommandPalette,
+      onConfigureMetadata: () => {
+        const path = activeFile?.path;
+        if (path) openNoteMetadata(path);
+      },
+      frontmatterFieldProvider: () =>
+        getMetadataFields().map((field) => ({
+          id: field.id,
+          label: field.label,
+          type: field.type,
+          description: field.description,
+          options:
+            field.options ?? (field.type === "color" ? NOTE_COLORS : undefined),
+          aliases: field.aliases,
+          multiple: field.multiple,
+        })),
+      frontmatterIconOptions: NOTE_ICON_IDS,
       vimModeCallback: (mode) => {
         editorVimMode = mode;
       },
@@ -273,7 +306,29 @@
   $effect(() => {
     if (!contextMenu.open) return;
     panelFocus.clearPrefix();
+    keybindingRuntime?.clearPending();
     pendingG = false;
+  });
+
+  onMount(() => {
+    const runtime = installKeybindingRuntime({
+      isBlocked: isKeyboardBlocked,
+      isTextEntry: isKeybindingTextEntry,
+      getEditorMode: () => editorVimMode as KeyMode,
+      getScope: keybindingScope,
+      isCapturing: isKeybindingEngineSuspended,
+      onPendingChange: () => {
+        pendingG = false;
+      },
+      onError: (error) => {
+        errorMessage = formatError(error);
+      },
+    });
+    keybindingRuntime = runtime;
+    return () => {
+      if (keybindingRuntime === runtime) keybindingRuntime = null;
+      runtime.destroy();
+    };
   });
 
   onMount(() =>
@@ -297,6 +352,8 @@
       refreshFolder: () => refreshActiveTab(),
       focusFiles: () => focusExistingPanel("files"),
       focusGit: () => focusExistingPanel("git"),
+      toggleFileManager: () => toggleFileManagerMode(),
+      openDevtools: openDeveloperTools,
       clearSearchHighlight,
       toggleReadingView,
     }),
@@ -924,7 +981,8 @@
     const sideZones = layout.zones.filter((zone) => zone.id !== "main");
     const gitActive = sideZones.some((zone) => zone.activePanelId === "git");
     const filesActive = sideZones.some(
-      (zone) => zone.activePanelId === "files",
+      (zone) =>
+        zone.activePanelId === "files" || zone.activePanelId === "manager",
     );
     if (gitActive) await loadGitStatus(fsIndex.rootPath);
     if (filesActive || !gitActive) await refreshFolder();
@@ -1018,6 +1076,7 @@
 
   function openSettingsTab() {
     panelFocus.clearPrefix();
+    keybindingRuntime?.clearPending();
     pendingG = false;
     const existing = tabs.find((tab) => tab.kind === "settings");
     if (existing) {
@@ -1148,9 +1207,72 @@
     }
   }
 
+  function openNoteMetadata(path: string): void {
+    metadataModalPath = path;
+  }
+
+  function closeNoteMetadata(): void {
+    metadataModalPath = null;
+  }
+
+  async function loadMetadataContent(path: string): Promise<string> {
+    if (activeNoteTab?.file.path === path && editor) {
+      return editor.getValue();
+    }
+    const note = await openNote(path);
+    return note.content;
+  }
+
+  function loadModalMetadataContent(): Promise<string> {
+    if (metadataModalPath === null) return Promise.resolve("");
+    return loadMetadataContent(metadataModalPath);
+  }
+
+  function saveModalMetadataContent(content: string): Promise<void> {
+    if (metadataModalPath === null) return Promise.resolve();
+    return saveMetadataContent(metadataModalPath, content);
+  }
+
+  async function saveMetadataContent(
+    path: string,
+    content: string,
+  ): Promise<void> {
+    const existing = findTab(path);
+    if (existing) {
+      const epoch = claimEpoch();
+      clearAutosaveTimer();
+      if (activeNoteTab?.file.path === path && editor) {
+        editor.setValue(content);
+        existing.dirty = editor.getValue() !== existing.savedContent;
+      } else {
+        editorStates.delete(path);
+        existing.savedContent = content;
+        existing.dirty = false;
+      }
+      const saved = await saveTab(existing, epoch);
+      clearAutosaveTimer();
+      if (!saved) {
+        throw new Error(errorMessage ?? "Could not save note metadata");
+      }
+      return;
+    }
+    const epoch = claimEpoch();
+    clearAutosaveTimer();
+    try {
+      await saveNote(path, content);
+    } catch (error) {
+      if (epoch === stateEpoch) errorMessage = formatError(error);
+      throw error instanceof Error ? error : new Error(formatError(error));
+    }
+    if (epoch !== stateEpoch) return;
+    errorMessage = null;
+    await refreshActiveTab();
+  }
+
   function openCommandPalette() {
     if (paletteOpen) return;
     panelFocus.clearPrefix();
+    keybindingRuntime?.clearPending();
     pendingG = false;
     paletteOpen = true;
   }
@@ -1170,6 +1292,25 @@
       await tick();
     }
     await focusPanel(panelId);
+  }
+
+  async function toggleFileManagerMode(): Promise<void> {
+    if (!folderTree) return;
+    const managerActive = layout.zones.some(
+      (zone) => zone.id !== "main" && zone.activePanelId === "manager",
+    );
+    if (!layout.isPanelVisible("manager")) {
+      layout.setPanelVisible("manager", true);
+      layout.setZoneWidth("left", Math.max(layout.getZoneWidth("left"), 320));
+      await focusPanel("manager");
+      return;
+    }
+    if (managerActive) {
+      layout.setPanelVisible("files", true);
+      await focusPanel("files");
+      return;
+    }
+    await focusPanel("manager");
   }
 
   function clearSearchHighlight() {
@@ -1325,34 +1466,43 @@
       {
         id: "close-tab",
         label: "Close",
+        icon: "close",
         run: () => closeTabById(id),
       },
       {
         id: "close-other-tabs",
         label: "Close others",
+        icon: "close",
         disabled: tabs.length <= 1,
         run: () => closeOtherTabs(id),
       },
     ];
     if (tab.kind === "note") {
-      items.push({
-        id: "copy-path",
-        label: "Copy path",
-        run: () => copyToClipboard(tab.file.path, "path"),
-      });
+      items.push(
+        {
+          id: "copy-path",
+          label: "Copy path",
+          icon: "copy-path",
+          run: () => copyToClipboard(tab.file.path, "path"),
+        },
+        {
+          id: "configure-metadata-separator",
+          label: "",
+          separator: true,
+        },
+        {
+          id: "configure-note-metadata",
+          label: "Configure metadata",
+          icon: "properties",
+          run: () => openNoteMetadata(tab.file.path),
+        },
+      );
     }
     openContextMenu(event, items);
   }
 
   function handleWindowContextMenu(event: MouseEvent) {
     if (event.defaultPrevented) return;
-    if (isTextEntryTarget(event.target)) return;
-    if (
-      event.target instanceof Element &&
-      event.target.closest(".cm-md-reading") !== null
-    ) {
-      return;
-    }
     event.preventDefault();
   }
 
@@ -1384,6 +1534,14 @@
   async function requestQuit(force: boolean) {
     if (!force && !(await confirmDirtyTabs())) return;
     await closeCurrentWindow();
+  }
+
+  async function openDeveloperTools(): Promise<void> {
+    try {
+      await openDevtools();
+    } catch (error) {
+      errorMessage = formatError(error);
+    }
   }
 
   function isEditorMenuOpen(): boolean {
@@ -1572,6 +1730,12 @@
     settingsTab?.showAppearance();
   }
 
+  async function openSettingsKeybindings() {
+    openSettingsTab();
+    await tick();
+    settingsTab?.showKeybindings();
+  }
+
   async function startTreeNewNote() {
     if (!folderTree) return;
     await focusExistingPanel("files");
@@ -1604,6 +1768,7 @@
         {
           id: "new-note",
           label: "New note",
+          icon: "new-file",
           hint: "a in tree",
           disabled: folderTree === null,
           run: startTreeNewNote,
@@ -1611,12 +1776,14 @@
         {
           id: "open-folder",
           label: "Open folder...",
+          icon: "folder-open",
           hint: "Ctrl+O",
           run: openFolderDialog,
         },
         {
           id: "save-note",
           label: "Save note",
+          icon: "save",
           hint: "Ctrl+S",
           disabled: activeNoteTab === null,
           run: async () => {
@@ -1626,6 +1793,7 @@
         {
           id: "save-all",
           label: "Save all",
+          icon: "save",
           disabled: !tabs.some((tab) => tab.kind === "note"),
           run: async () => {
             await saveAllFiles();
@@ -1634,6 +1802,7 @@
         {
           id: "close-tab",
           label: "Close tab",
+          icon: "close",
           disabled: activeTabId === null,
           run: async () => {
             if (activeTabId !== null) await closeTabById(activeTabId);
@@ -1643,6 +1812,7 @@
         {
           id: "quit",
           label: "Quit",
+          icon: "quit",
           run: () => requestQuit(false),
         },
       ],
@@ -1654,6 +1824,7 @@
         {
           id: "undo",
           label: "Undo",
+          icon: "undo",
           hint: "Ctrl+Z",
           disabled: activeNoteTab === null,
           run: undoEditor,
@@ -1661,6 +1832,7 @@
         {
           id: "redo",
           label: "Redo",
+          icon: "redo",
           hint: "Ctrl+Y / Ctrl+Shift+Z",
           disabled: activeNoteTab === null,
           run: redoEditor,
@@ -1669,6 +1841,7 @@
         {
           id: "cut",
           label: "Cut",
+          icon: "cut",
           hint: "Ctrl+X",
           disabled: activeNoteTab === null,
           run: cutEditorSelection,
@@ -1676,6 +1849,7 @@
         {
           id: "copy",
           label: "Copy",
+          icon: "copy",
           hint: "Ctrl+C",
           disabled: activeNoteTab === null,
           run: copyEditorSelection,
@@ -1683,6 +1857,7 @@
         {
           id: "paste",
           label: "Paste",
+          icon: "paste",
           hint: "Ctrl+V",
           disabled: activeNoteTab === null,
           run: pasteEditorSelection,
@@ -1690,6 +1865,7 @@
         {
           id: "select-all",
           label: "Select all",
+          icon: "select-all",
           hint: "Ctrl+A",
           disabled: activeNoteTab === null,
           run: selectAllEditor,
@@ -1698,6 +1874,7 @@
         {
           id: "command-palette",
           label: "Command palette",
+          icon: "command",
           hint: ":",
           run: openCommandPalette,
         },
@@ -1710,16 +1887,27 @@
         {
           id: "toggle-files-panel",
           label: "Files panel",
+          icon: "folder",
           run: () => togglePanelVisibility("files"),
         },
         {
           id: "toggle-git-panel",
           label: "Git panel",
+          icon: "git-branch",
           run: () => togglePanelVisibility("git"),
+        },
+        {
+          id: "toggle-file-manager",
+          label: "File manager",
+          icon: "layout",
+          hint: "Ctrl+Shift+M",
+          disabled: folderTree === null,
+          run: toggleFileManagerMode,
         },
         {
           id: "refresh",
           label: "Refresh",
+          icon: "refresh",
           hint: "R in tree",
           disabled: folderTree === null,
           run: async () => {
@@ -1730,11 +1918,19 @@
         {
           id: "theme",
           label: "Theme",
+          icon: "theme-swatch",
           run: openSettingsAppearance,
+        },
+        {
+          id: "keybindings",
+          label: "Keybindings",
+          icon: "keyboard",
+          run: openSettingsKeybindings,
         },
         {
           id: "settings",
           label: "Settings",
+          icon: "properties",
           hint: "Ctrl+,",
           run: openSettingsTab,
         },
@@ -1747,6 +1943,7 @@
         {
           id: "tree-keybindings",
           label: "Tree keybindings",
+          icon: "keyboard",
           hint: "? in tree",
           disabled: folderTree === null,
           run: showTreeKeybindings,
@@ -1754,6 +1951,7 @@
         {
           id: "about",
           label: "About",
+          icon: "info",
           run: showAboutDialog,
         },
       ],
@@ -1800,6 +1998,37 @@
       target.closest("a, input, textarea, select, [contenteditable='true']") !==
       null
     );
+  }
+
+  function isKeybindingTextEntry(target: EventTarget | null): boolean {
+    let element: HTMLElement | null =
+      target instanceof HTMLElement ? target : null;
+    if (
+      element === null ||
+      element === document.body ||
+      element === document.documentElement
+    ) {
+      element =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    }
+    if (element === null) return false;
+    if (element.closest(".cm-content") !== null) {
+      return editorVimMode === "insert" || editorVimMode === "replace";
+    }
+    return (
+      element.closest("input, textarea, select, [contenteditable='true']") !==
+        null || isTextEntryTarget(target)
+    );
+  }
+
+  function keybindingScope(): KeyScope {
+    if (settingsActive) return "settings";
+    if (focusedPanelId === "files") return "files";
+    if (focusedPanelId === "manager") return "manager";
+    if (focusedPanelId !== null) return "panel";
+    return folderTree ? "editor" : "global";
   }
 
   function isButtonTarget(target: EventTarget | null): boolean {
@@ -1861,6 +2090,22 @@
     }
   }
 
+  /**
+   * Table handles, borders, cells and menus own their focus.
+   *
+   * Calling `focusEditor()` on pointerdown inside them makes the root editor
+   * regain focus, and `codemirror-markdown-tables` reacts to that focus change
+   * by rebuilding the table widget (`table.focus`). The element under the
+   * pointer is replaced mid-gesture, so pointer capture and the pointerup
+   * listener are lost: handle menus never open and append/drag handles do
+   * nothing.
+   */
+  function isTableControlTarget(target: HTMLElement): boolean {
+    return (
+      target.closest(".tbl-table-widget, .tbl-menu-tooltip, .tbl-menu") !== null
+    );
+  }
+
   function handlePointerDown(event: PointerEvent) {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
@@ -1887,14 +2132,40 @@
       return;
     }
     if (target.closest(".editor-area")) {
+      if (isTableControlTarget(target)) {
+        // Leave panel-focus state behind without stealing focus from the table.
+        focusedPanelId = null;
+        pendingG = false;
+        return;
+      }
       focusEditor();
     }
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      (event.key.toLowerCase() === "i" || event.key.toLowerCase() === "c")
+    ) {
+      event.preventDefault();
+      void openDeveloperTools();
+      return;
+    }
     if (isKeyboardBlocked()) return;
     if (panelFocus.isArmed() && !isPanelFocusChord(event)) {
       panelFocus.clearPrefix();
+    }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "m"
+    ) {
+      event.preventDefault();
+      void toggleFileManagerMode();
+      return;
     }
     if (
       event.key === "Tab" &&
@@ -1953,6 +2224,7 @@
     }
 
     if (settingsActive) {
+      if (event.key === "Escape") keybindingRuntime?.clearPending();
       if (
         event.key === "Escape" &&
         focusedPanelId !== null &&
@@ -2038,6 +2310,7 @@
         {gitNoRepo}
         {gitLoading}
         onOpenFile={handleOpenFile}
+        onConfigureMetadata={openNoteMetadata}
         onOpenPath={handleOpenPath}
         onStage={handleGitStage}
         onUnstage={handleGitUnstage}
@@ -2160,6 +2433,7 @@
         {gitNoRepo}
         {gitLoading}
         onOpenFile={handleOpenFile}
+        onConfigureMetadata={openNoteMetadata}
         onOpenPath={handleOpenPath}
         onStage={handleGitStage}
         onUnstage={handleGitUnstage}
@@ -2183,6 +2457,16 @@
     {/if}
   </div>
 </div>
+
+{#if metadataModalPath !== null}
+  {@const modalPath = metadataModalPath}
+  <NoteMetadataModal
+    path={modalPath}
+    loadContent={loadModalMetadataContent}
+    onSave={saveModalMetadataContent}
+    onClose={closeNoteMetadata}
+  />
+{/if}
 
 {#if paletteOpen}
   <CommandPalette onClose={closeCommandPalette} />

@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { Decoration, type DecorationSet } from "@codemirror/view";
+import { findFrontmatter, frontmatterEnabled } from "../core/frontmatter.ts";
 import { createCollector, createRuleContext } from "./context.ts";
 import type { DecorationRule } from "./types.ts";
 
@@ -29,9 +30,23 @@ export const buildDecorations = (
   index: RuleIndex,
 ): DecorationSet => {
   const collector = createCollector(state);
+  const frontmatter = state.facet(frontmatterEnabled)
+    ? findFrontmatter(state.doc)
+    : null;
 
   syntaxTree(state).iterate({
     enter: (node) => {
+      // Frontmatter is YAML, not markdown. Leaving nodes inside it to the
+      // syntax-tree rules would turn `---` into a rule, the YAML into headings,
+      // lists or links, and put decorations under the properties widget.
+      if (
+        frontmatter &&
+        node.from < frontmatter.to &&
+        node.to > frontmatter.from
+      ) {
+        return;
+      }
+
       const matched = index.get(node.name);
       if (!matched) return;
       const context = createRuleContext(state, node, collector);

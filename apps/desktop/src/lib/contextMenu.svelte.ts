@@ -1,6 +1,8 @@
 export interface ContextMenuItem {
   readonly id: string;
   readonly label: string;
+  /** UI icon id rendered before the label. */
+  readonly icon?: string;
   readonly hint?: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;

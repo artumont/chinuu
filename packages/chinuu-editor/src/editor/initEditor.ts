@@ -17,7 +17,7 @@ import { defaultFeatures, menuSectionsFor } from "../features/index.ts";
 import type { EditorFeature } from "../features/types.ts";
 import { contextMenu } from "../menu/contextMenu.ts";
 import { menuTheme } from "../menu/menuTheme.ts";
-import type { MenuSection } from "../menu/types.ts";
+import type { MenuItem, MenuSection } from "../menu/types.ts";
 import { documentTheme } from "../theme/documentTheme.ts";
 import { featureStyles } from "../theme/featureStyles.ts";
 import {
@@ -67,6 +67,8 @@ export interface EditorHandle {
   destroy(): void;
 }
 
+const ICON_NOTE_METADATA = ["M2.5 3.5h11v9h-11z", "M5.5 6.5h5", "M5.5 9.5h3.5"];
+
 export const initEditor = (
   parent: HTMLElement,
   contents = "",
@@ -81,9 +83,39 @@ export const initEditor = (
   let currentBlinkCursor = options.blinkCursor ?? true;
   let extraMenu: readonly MenuSection[] = options.menu ?? [];
 
+  const configureMetadataItem = (callback: () => void): MenuItem => ({
+    id: "configure-note-metadata",
+    label: "Configure metadata",
+    icon: ICON_NOTE_METADATA,
+    run: () => callback(),
+  });
+
   /** Feature sections first, then whatever the embedding app supplied. */
-  const buildMenu = () =>
-    contextMenu([...menuSectionsFor(currentFeatures), ...extraMenu]);
+  const buildMenu = () => {
+    const sections: MenuSection[] = [
+      ...menuSectionsFor(currentFeatures),
+      ...extraMenu,
+    ];
+    const configureMetadata = options.onConfigureMetadata;
+    if (!configureMetadata) return contextMenu(sections);
+
+    // Host action lives in the existing Insert section rather than adding
+    // another top-level menu row.
+    const item = configureMetadataItem(configureMetadata);
+    let inserted = false;
+    const withAction = sections.map((section) => {
+      if (section.id !== "insert") return section;
+      inserted = true;
+      return { ...section, items: [...section.items, item] };
+    });
+    if (inserted) return contextMenu(withAction);
+    const first = withAction[0];
+    if (!first) return contextMenu(withAction);
+    return contextMenu([
+      { ...first, items: [...first.items, item] },
+      ...withAction.slice(1),
+    ]);
+  };
 
   const buildExtensions = (): Extension[] => [
     // `vim()` stays first so its keymap outranks everything below it.

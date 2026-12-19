@@ -186,6 +186,13 @@ export class MenuController {
       button.dataset.id = item.id;
       button.setAttribute("role", "menuitem");
 
+      if (item.icon) {
+        const icon = document.createElement("span");
+        icon.className = CLASS.menuItemIcon;
+        icon.appendChild(iconNode(item.icon));
+        button.appendChild(icon);
+      }
+
       const label = document.createElement("span");
       label.className = CLASS.menuLabel;
       label.textContent = item.label;
