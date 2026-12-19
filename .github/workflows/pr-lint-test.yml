@@ -9,6 +9,7 @@ name: pr lint and test
 on:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,16 +25,9 @@ jobs:
   rust:
     name: rust (fmt, clippy, test)
     runs-on: ubuntu-latest
-    # libgit2 and libssh2 are compiled from source on a cold cache, so this is
-    # generous rather than tight.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
-      # git2 builds libgit2 and libssh2 from source, so a C compiler,
-      # pkg-config and the openssl headers are needed. The rest is Tauri's
-      # Linux prerequisite list, needed because the workspace includes the
-      # desktop crate: cargo has to at least type check it.
       - name: install system dependencies
         run: |
           sudo apt-get update
@@ -65,17 +59,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Full history lets the affected-package step diff against the PR base SHA.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # The version is pinned here because package.json has no packageManager
-      # field.
       - uses: pnpm/action-setup@v4
         with:
           version: 10
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -84,10 +73,6 @@ jobs:
       - name: install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `...[<base sha>]` selects workspace packages changed since the PR base,
-      # plus packages that depend on them. This overlaps with the explicit
-      # package steps below; those stay so every package is covered each run,
-      # while this step also catches changes through workspace dependencies.
       - name: lint affected workspace packages
         if: github.event_name == 'pull_request'
         env:
@@ -117,8 +102,6 @@ jobs:
       - name: typecheck @chinuu/api
         run: pnpm --filter @chinuu/api typecheck
 
-      # Each package only carries a writing `format` script, so the check is
-      # spelled out rather than named.
       - name: prettier check @chinuu/api
         run: pnpm --filter @chinuu/api exec prettier --check .
 
@@ -134,13 +117,11 @@ jobs:
       - name: lint desktop
         run: pnpm --filter desktop lint
 
-      # desktop typecheck runs svelte-check, per its package.json script.
       - name: typecheck desktop
         run: pnpm --filter desktop typecheck
 
       - name: prettier check desktop
         run: pnpm --filter desktop exec prettier --check .
 
-      # vite build proves the desktop frontend imports actually resolve.
       - name: build desktop frontend
         run: pnpm --filter desktop build
