@@ -92,9 +92,8 @@ export const menuTheme = EditorView.baseTheme({
 
   [`.${CLASS.menuItem}`]: {
     display: "flex",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: "1.5rem",
+    alignItems: "center",
+    gap: "0.55rem",
     width: "100%",
     padding: "0.35rem 0.6rem",
     border: "none",
@@ -108,9 +107,15 @@ export const menuTheme = EditorView.baseTheme({
   [`.${CLASS.menuItem}:hover, .${CLASS.menuItemActive}`]: {
     backgroundColor: v("menuHighlight"),
   },
+  [`.${CLASS.menuItemIcon}`]: {
+    flex: "0 0 auto",
+    display: "inline-flex",
+    color: v("mark"),
+  },
   [`.${CLASS.menuLabel}`]: { flex: "1 1 auto" },
   [`.${CLASS.menuHint}`]: {
     flex: "0 0 auto",
+    marginLeft: "0.75rem",
     color: v("mark"),
     fontFamily: v("fontMono"),
     fontSize: "0.85em",

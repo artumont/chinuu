@@ -7,6 +7,8 @@ import type { MenuSection } from "../menu/types.ts";
 import { blockClassesFeature } from "./blockClasses.ts";
 import { codeBlocksFeature } from "./codeBlocks.ts";
 import { formatFeature } from "./format/index.ts";
+import { frontmatterCompletionFeature } from "./frontmatterCompletion.ts";
+import { frontmatterPropertiesFeature } from "./frontmatterProperties.ts";
 import { horizontalRuleFeature } from "./horizontalRule.ts";
 import { imagesFeature } from "./images.ts";
 import { inlineCodeFeature } from "./inlineCode.ts";
@@ -15,6 +17,7 @@ import { linksFeature } from "./links.ts";
 import { markersFeature } from "./markers.ts";
 import { mathFeature } from "./math/index.ts";
 import { mermaidFeature } from "./mermaid/index.ts";
+import { metadataTableWidgetFeature } from "./metadataTableWidget.ts";
 import { tablesFeature } from "./tables.ts";
 import { taskListsFeature } from "./taskLists.ts";
 import type { EditorFeature } from "./types.ts";
@@ -28,6 +31,9 @@ import { wikiLinksFeature } from "./wikiLinks.ts";
  * capability is a new entry here rather than a change to the preview plugin.
  */
 export const builtinFeatures = {
+  "frontmatter-properties": frontmatterPropertiesFeature,
+  "frontmatter-completion": frontmatterCompletionFeature,
+  "metadata-table": metadataTableWidgetFeature,
   markers: markersFeature,
   "block-classes": blockClassesFeature,
   "inline-code": inlineCodeFeature,

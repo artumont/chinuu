@@ -1,5 +1,6 @@
 import type { ViewUpdate } from "@codemirror/view";
 import type { ViewMode } from "../core/viewMode/viewMode.ts";
+import type { FrontmatterFieldSuggestion } from "../features/frontmatterCompletion.ts";
 import type { ImageResolver } from "../features/images.ts";
 import type { FileLinkOpener, FileLinkResolver } from "../features/links.ts";
 import type { EditorFeature } from "../features/types.ts";
@@ -117,4 +118,21 @@ export interface EditorOptions {
    * file link render as a link at all, since only then does a press have an owner.
    */
   readonly openFileLink?: FileLinkOpener;
+  /**
+   * Supplies metadata fields for YAML frontmatter completion.
+   *
+   * Called lazily for every completion request, so plugin fields registered
+   * after the editor is created appear without rebuilding it. The host maps its
+   * registry into the plain `FrontmatterFieldSuggestion` shape; throwing is
+   * caught and treated as an empty field list. Without a provider frontmatter
+   * key and value completion stays off.
+   */
+  readonly frontmatterFieldProvider?: () => readonly FrontmatterFieldSuggestion[];
+  /** Icon ids offered when completing `icon:` values in frontmatter. */
+  readonly frontmatterIconOptions?: readonly string[];
+  /**
+   * Called by the editor's right-click menu item "Configure metadata".
+   * When omitted, the menu item is not rendered.
+   */
+  readonly onConfigureMetadata?: () => void;
 }

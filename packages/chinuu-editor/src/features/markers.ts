@@ -20,6 +20,9 @@ const MARKERS = [
   "CodeInfo",
 ];
 
+/** Only ATX headings carry `#` markers with trailing whitespace to hide. */
+const ATX_HEADING = /^ATXHeading[1-6]$/;
+
 /**
  * Note: `LinkMark` and `URL` are deliberately absent.
  *
@@ -32,7 +35,7 @@ const rule: DecorationRule = {
   id: "markers",
   nodes: [...MARKERS],
 
-  build({ from, to, parent, text, reveals, add }) {
+  build({ from, to, parent, text, reveals, lineAt, add }) {
     // A zero-length replacement needs a widget to attach to.
     if (from === to) return;
 
@@ -44,7 +47,21 @@ const rule: DecorationRule = {
     // A replace decoration may not span a line break.
     if (text.includes("\n")) return;
 
-    add(hidden, from, to);
+    // Lezer's `HeaderMark` spans only the `#` run. The horizontal whitespace
+    // after an ATX marker stays in the document, where it renders at heading
+    // size and indents the heading's text. Hide it with the marker, keeping the
+    // range on the heading's line.
+    let end = to;
+    if (parent && ATX_HEADING.test(parent.name)) {
+      const line = lineAt(from);
+      while (end < line.to) {
+        const char = line.text[end - line.from];
+        if (char !== " " && char !== "\t") break;
+        end += 1;
+      }
+    }
+
+    add(hidden, from, end);
   },
 };
 
