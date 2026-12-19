@@ -23,8 +23,8 @@ importers:
         specifier: ^6.0.0
         version: 6.43.13
       '@tauri-apps/api':
-        specifier: ^2
-        version: 2.12.1
+        specifier: ^2.13.0
+        version: 2.13.0
       '@tauri-apps/plugin-dialog':
         specifier: ^2
         version: 2.9.0
