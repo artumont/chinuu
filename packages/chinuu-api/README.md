@@ -6,14 +6,14 @@ This is a private workspace package imported by `apps/desktop` and the editor in
 
 ## Modules
 
-| Module | Responsibility |
-| --- | --- |
-| `files.ts` | Tauri `invoke` wrappers for notes, folders, indexing, metadata, media import, git, and trash operations |
-| `devtools.ts` | Devtools command wrapper |
-| `commands.ts` | Command registry, typed arguments, execution, and fuzzy matching |
-| `keybindings.ts` | Chord and key sequence parsing, matching, resolution, conflicts, and validation |
-| `metadata.ts` | Metadata field registry, value normalization, parsing, and card presentation rules |
-| `types.ts` | Shared data contracts: files, folders, index nodes, note content, git entries, errors |
+| Module           | Responsibility                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `files.ts`       | Tauri `invoke` wrappers for notes, folders, indexing, metadata, media import, git, and trash operations |
+| `devtools.ts`    | Devtools command wrapper                                                                                |
+| `commands.ts`    | Command registry, typed arguments, execution, and fuzzy matching                                        |
+| `keybindings.ts` | Chord and key sequence parsing, matching, resolution, conflicts, and validation                         |
+| `metadata.ts`    | Metadata field registry, value normalization, parsing, and card presentation rules                      |
+| `types.ts`       | Shared data contracts: files, folders, index nodes, note content, git entries, errors                   |
 
 ## Usage
 
