@@ -50,6 +50,12 @@ pub struct GitStatusEntry {
 }
 
 #[tauri::command]
+pub fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.open_devtools();
+    Ok(())
+}
+
+#[tauri::command]
 pub fn index_folder(root: String) -> Result<types::FsIndex, ChinuuErrorDto> {
     indexer::index(root).map_err(ChinuuErrorDto::from)
 }
