@@ -1,0 +1,146 @@
+# Runs lint and tests for the whole repo on a pull request.
+#
+# Two jobs, split by toolchain. `rust` covers the cargo workspace.
+# `web` covers the TypeScript packages and the desktop frontend.
+# No package defines a JS unit test script, so the web job runs the
+# lint, typecheck, and prettier checks that do exist, plus the desktop build.
+name: pr lint and test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: rust (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    # libgit2 and libssh2 are compiled from source on a cold cache, so this is
+    # generous rather than tight.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # git2 builds libgit2 and libssh2 from source, so a C compiler,
+      # pkg-config and the openssl headers are needed. The rest is Tauri's
+      # Linux prerequisite list, needed because the workspace includes the
+      # desktop crate: cargo has to at least type check it.
+      - name: install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config cmake libssl-dev zlib1g-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt check
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: |
+          cargo clippy --workspace --all-targets \
+            --all-features --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --all-features --locked
+
+  web:
+    name: web (lint, typecheck, format, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full history lets the affected-package step diff against the PR base SHA.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The version is pinned here because package.json has no packageManager
+      # field.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `...[<base sha>]` selects workspace packages changed since the PR base,
+      # plus packages that depend on them. This overlaps with the explicit
+      # package steps below; those stay so every package is covered each run,
+      # while this step also catches changes through workspace dependencies.
+      - name: lint affected workspace packages
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          affected=$(pnpm --filter "...[${BASE_SHA}]" list --depth -1 --parseable)
+          if [ -z "$affected" ]; then
+            echo "No workspace packages changed since ${BASE_SHA}."
+            exit 0
+          fi
+
+          while IFS= read -r dir; do
+            [ -f "$dir/package.json" ] || continue
+            name=$(node -p 'const p = require(process.argv[1]); p.scripts && p.scripts.lint ? p.name : ""' "$dir/package.json")
+            if [ -z "$name" ]; then
+              echo "Skipping ${dir}: no lint script"
+              continue
+            fi
+            echo "::group::lint ${name}"
+            pnpm --filter "$name" lint
+            echo "::endgroup::"
+          done <<< "$affected"
+
+      - name: lint @chinuu/api
+        run: pnpm --filter @chinuu/api lint
+
+      - name: typecheck @chinuu/api
+        run: pnpm --filter @chinuu/api typecheck
+
+      # Each package only carries a writing `format` script, so the check is
+      # spelled out rather than named.
+      - name: prettier check @chinuu/api
+        run: pnpm --filter @chinuu/api exec prettier --check .
+
+      - name: lint @chinuu/editor
+        run: pnpm --filter @chinuu/editor lint
+
+      - name: typecheck @chinuu/editor
+        run: pnpm --filter @chinuu/editor typecheck
+
+      - name: prettier check @chinuu/editor
+        run: pnpm --filter @chinuu/editor exec prettier --check .
+
+      - name: lint desktop
+        run: pnpm --filter desktop lint
+
+      # desktop typecheck runs svelte-check, per its package.json script.
+      - name: typecheck desktop
+        run: pnpm --filter desktop typecheck
+
+      - name: prettier check desktop
+        run: pnpm --filter desktop exec prettier --check .
+
+      # vite build proves the desktop frontend imports actually resolve.
+      - name: build desktop frontend
+        run: pnpm --filter desktop build
