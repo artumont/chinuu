@@ -28,12 +28,95 @@ export {
   unstagePaths,
 } from "./files";
 
-export type { ChinuuCommand } from "./commands";
+export { openDevtools } from "./devtools";
+
+export type {
+  ChinuuCommand,
+  CommandArgSchema,
+  CommandContext,
+  CommandProvider,
+  CommandSource,
+} from "./commands";
 export {
+  executeCommand,
   fuzzyMatch,
   fuzzyScore,
+  getCommand,
   getCommands,
   onCommandRegistered,
+  registerCommandProvider,
   registerCommands,
   unregisterCommand,
 } from "./commands";
+
+export type {
+  EditorMode,
+  KeybindingConflict,
+  KeybindingDefinition,
+  KeybindingLayer,
+  KeybindingOverride,
+  KeybindingOverrideValidation,
+  KeybindingResolution,
+  KeybindingSource,
+  KeybindingsLayerValidation,
+  KeyChord,
+  KeyEventLike,
+  KeyMode,
+  KeyScope,
+  KeySequence,
+  NextMatchOptions,
+  NextMatchResult,
+  ParsedKeybinding,
+  ResolveKeybindingsOptions,
+} from "./keybindings";
+export {
+  bindingApplies,
+  chordMatchesEvent,
+  eventToChord,
+  findKeybindingConflicts,
+  formatChord,
+  formatKeySequence,
+  nextMatch,
+  parseChord,
+  parseKeySequence,
+  parseLeader,
+  resolveKeybindings,
+  sequenceMatchesEvent,
+  validateKeybindingOverride,
+  validateKeybindingsLayer,
+} from "./keybindings";
+
+export type {
+  CardBadge,
+  CardChip,
+  CardPresentation,
+  DerivedNoteMetadata,
+  MetadataCardSlot,
+  MetadataEditorControl,
+  MetadataEntry,
+  MetadataFieldCardRule,
+  MetadataFieldDefinition,
+  MetadataFieldEditorRule,
+  MetadataFieldSource,
+  MetadataFieldType,
+  MetadataRawValue,
+  MetadataValue,
+  NoteColor,
+  ResolveCardPresentationOptions,
+} from "./metadata";
+export {
+  CORE_METADATA_FIELDS,
+  NOTE_COLORS,
+  deriveNoteMetadata,
+  formatMetadataValue,
+  getMetadataField,
+  getMetadataFields,
+  normalizeNoteColor,
+  normalizeNoteIcon,
+  onMetadataFieldsChanged,
+  parseMetadataList,
+  parseMetadataTags,
+  registerMetadataField,
+  resolveCardPresentation,
+  unregisterMetadataField,
+} from "./metadata";
