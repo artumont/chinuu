@@ -28,3 +28,11 @@ export interface ChinuuNoteContent {
   file: ChinuuFile;
   content: string;
 }
+
+export interface GitStatusEntry {
+  path: string;
+  absPath: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+}
