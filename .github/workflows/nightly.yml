@@ -1,6 +1,6 @@
-# Builds prerelease bundles from the `nightly` branch once a day and publishes
-# them under the rolling `nightly` tag. The release is recreated each run so
-# assets are always from a single commit.
+# Builds prerelease bundles from the `nightly` branch once a day. Each run
+# creates its own dated tag and release, and builds with a matching prerelease
+# version derived from the current stable version.
 name: nightly
 on:
   schedule:
@@ -24,32 +24,44 @@ jobs:
     timeout-minutes: 5
     outputs:
       release_id: ${{ steps.release.outputs.release_id }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: nightly
 
-      - name: recreate nightly prerelease
+      - name: create nightly prerelease
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          config="apps/desktop/src-tauri/tauri.conf.json"
+          base=$(node -p "require('./${config}').version")
+          base="${base%%-*}"
+          date=$(date -u +%Y%m%d)
+          version="${base}-nightly.${date}.${GITHUB_RUN_NUMBER}"
+          tag="v${version}"
           sha=$(git rev-parse HEAD)
-          gh release delete nightly \
+          gh release delete "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --yes --cleanup-tag || true
-          gh release create nightly \
+          gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$sha" \
-            --title "Nightly $(date -u +%Y-%m-%d)" \
-            --notes "Rolling nightly build from nightly at $sha." \
+            --title "Nightly ${version}" \
+            --notes "Nightly build from nightly at ${sha}." \
             --prerelease
-          release_id=$(gh release view nightly \
+          release_id=$(gh release view "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --json databaseId \
             --jq .databaseId)
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   build:
     name: build (${{ matrix.os }})
@@ -63,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: nightly
+          ref: ${{ needs.prepare.outputs.sha }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -89,6 +101,11 @@ jobs:
             libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev
 
+      - name: set nightly version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node .github/scripts/set-nightly-version.cjs
+
       - name: install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -100,6 +117,6 @@ jobs:
           projectPath: apps/desktop
           tauriScript: pnpm --filter desktop exec tauri
           releaseId: ${{ needs.prepare.outputs.release_id }}
-          tagName: nightly
+          tagName: ${{ needs.prepare.outputs.tag }}
           prerelease: true
           includeUpdaterJson: false

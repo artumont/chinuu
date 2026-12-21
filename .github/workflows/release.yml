@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - '!v*-*'
 
 concurrency:
   group: release-${{ github.ref_name }}
