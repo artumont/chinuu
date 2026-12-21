@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GitStatusEntry } from "@chinuu/api";
+  import type { GitPushState, GitStatusEntry } from "@chinuu/api";
   import FileIcon from "../icons/FileIcon.svelte";
   import { iconDiscard, iconGitBranch, iconMinus, iconPlus } from "../icons/ui";
   import {
@@ -28,6 +28,7 @@
 
   const {
     entries,
+    pushState,
     noRepository,
     loading,
     activePath,
@@ -37,11 +38,13 @@
     onDiscard,
     onDiscardAll,
     onCommit,
+    onPush,
     onConfirmDiscard,
     onConfirmDiscardAll,
     onCopy,
   }: {
     entries: GitStatusEntry[] | null;
+    pushState: GitPushState | null;
     noRepository: boolean;
     loading: boolean;
     activePath: string | null;
@@ -51,6 +54,7 @@
     onDiscard: (path: string) => void | Promise<void>;
     onDiscardAll: (paths: string[]) => void | Promise<void>;
     onCommit: (message: string) => Promise<boolean>;
+    onPush: () => Promise<string | null>;
     onConfirmDiscard: (path: string) => Promise<boolean>;
     onConfirmDiscardAll: (paths: string[]) => Promise<boolean>;
     onCopy: (text: string, label: string) => void;
@@ -60,6 +64,8 @@
   let container = $state<HTMLDivElement | null>(null);
   let commitMessage = $state("");
   let committing = $state(false);
+  let pushing = $state(false);
+  let pushMessage = $state<string | null>(null);
 
   function belongsToGroup(entry: GitStatusEntry, group: GitGroupId): boolean {
     return group === "staged" ? entry.staged : entry.unstaged;
@@ -88,6 +94,20 @@
   const canCommit = $derived(
     (entries?.length ?? 0) > 0 && commitMessage.trim().length > 0,
   );
+  const canPush = $derived(
+    !pushing &&
+      (pushState?.hasUpstream ?? false) &&
+      (pushState?.ahead ?? 0) > 0,
+  );
+  const pushTitle = $derived.by(() => {
+    if (pushing) return "Pushing…";
+    if (!pushState) return "Loading Git status…";
+    if (!pushState.hasUpstream) {
+      return "No upstream configured for this branch";
+    }
+    if (pushState.ahead === 0) return "Nothing to push";
+    return `Push ${pushState.branch ?? "branch"} to ${pushState.remote ?? "remote"}`;
+  });
 
   $effect(() => {
     const maxIndex = Math.max(0, flatRows.length - 1);
@@ -248,6 +268,18 @@
       committing = false;
     }
   }
+
+  async function submitPush() {
+    if (pushing) return;
+    pushing = true;
+    pushMessage = null;
+    try {
+      const message = await onPush();
+      if (message) pushMessage = message;
+    } finally {
+      pushing = false;
+    }
+  }
 </script>
 
 <div class="git-view">
@@ -276,6 +308,21 @@
         {committing ? "Committing…" : "Commit"}
       </button>
     </form>
+
+    <div class="git-push-row">
+      <button
+        type="button"
+        class="btn git-push-button"
+        disabled={!canPush}
+        title={pushTitle}
+        onclick={() => void submitPush()}
+      >
+        {pushing ? "Pushing…" : "Push"}
+      </button>
+      {#if pushMessage}
+        <span class="git-push-feedback" role="status">{pushMessage}</span>
+      {/if}
+    </div>
 
     <div
       class="git-list"

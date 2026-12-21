@@ -26,6 +26,8 @@ pub fn run() {
             commands::unstage_paths,
             commands::discard_changes,
             commands::commit,
+            commands::git_push_state,
+            commands::git_push,
         ])
         .run(tauri::generate_context!())
         .expect("error while running chinuu");

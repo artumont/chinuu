@@ -18,6 +18,7 @@
     discardChanges,
     fileMetadata,
     getMetadataFields,
+    gitPushState,
     gitStatus,
     importMedia,
     indexFolder,
@@ -26,6 +27,7 @@
     openDevtools,
     openExternalUrl,
     openNote,
+    pushChanges,
     renameFolder,
     renameNote,
     saveNote,
@@ -35,6 +37,7 @@
     type ChinuuError,
     type ChinuuFile,
     type ChinuuFsIndex,
+    type GitPushState,
     type GitStatusEntry,
     type KeyMode,
     type KeyScope,
@@ -140,6 +143,7 @@
   const dirty = $derived(activeNoteTab?.dirty ?? false);
   let errorMessage = $state<string | null>(null);
   let gitEntries = $state<GitStatusEntry[] | null>(null);
+  let gitPushInfo = $state<GitPushState | null>(null);
   let gitNoRepo = $state(false);
   let gitLoading = $state(false);
   let editorPane = $state<HTMLDivElement | null>(null);
@@ -555,15 +559,20 @@
     const epoch = ++gitEpoch;
     gitLoading = true;
     try {
-      const entries = await gitStatus(root);
+      const [entries, pushInfo] = await Promise.all([
+        gitStatus(root),
+        gitPushState(root),
+      ]);
       if (epoch !== gitEpoch) return;
       gitEntries = entries;
+      gitPushInfo = pushInfo;
       gitNoRepo = false;
       if (!preserveError) errorMessage = null;
     } catch (error) {
       if (epoch !== gitEpoch) return;
       if (isNoRepoError(error)) {
         gitEntries = [];
+        gitPushInfo = null;
         gitNoRepo = true;
         if (!preserveError) errorMessage = null;
       } else if (!preserveError) {
@@ -674,6 +683,23 @@
       if (pathsToStage.length > 0) await stagePaths(root, pathsToStage);
       await commitChanges(root, message);
     });
+  }
+
+  async function handleGitPush(): Promise<string | null> {
+    if (!fsIndex) return null;
+    const root = fsIndex.rootPath;
+    const epoch = ++gitEpoch;
+    let failure: string | null = null;
+    let message: string | null = null;
+    try {
+      message = await pushChanges(root);
+    } catch (error) {
+      failure = formatError(error);
+    }
+    if (epoch !== gitEpoch) return null;
+    errorMessage = failure;
+    await loadGitStatus(root, { preserveError: failure !== null });
+    return failure === null ? message : null;
   }
 
   function copyToClipboard(text: string, label: string) {
@@ -1096,6 +1122,7 @@
           ? (workspaceResult.error ?? null)
           : null;
       gitEntries = null;
+      gitPushInfo = null;
       gitNoRepo = false;
       lastGitSyncKey = null;
       if (editor) editor.setState(editor.createState(""));
@@ -2588,6 +2615,7 @@
         {folderTree}
         activeFilePath={activeFile?.path ?? null}
         {gitEntries}
+        gitPushState={gitPushInfo}
         {gitNoRepo}
         {gitLoading}
         onOpenFile={handleOpenFile}
@@ -2598,6 +2626,7 @@
         onDiscard={handleGitDiscard}
         onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
+        onPush={handleGitPush}
         onNewNote={handleCreateNote}
         onStartRename={startTreeRename}
         onCopy={copyToClipboard}
@@ -2730,6 +2759,7 @@
         {folderTree}
         activeFilePath={activeFile?.path ?? null}
         {gitEntries}
+        gitPushState={gitPushInfo}
         {gitNoRepo}
         {gitLoading}
         onOpenFile={handleOpenFile}
@@ -2740,6 +2770,7 @@
         onDiscard={handleGitDiscard}
         onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
+        onPush={handleGitPush}
         onNewNote={handleCreateNote}
         onStartRename={startTreeRename}
         onCopy={copyToClipboard}

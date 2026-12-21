@@ -49,6 +49,16 @@ pub struct GitStatusEntry {
     pub unstaged: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPushState {
+    pub has_upstream: bool,
+    pub ahead: usize,
+    pub behind: usize,
+    pub branch: Option<String>,
+    pub remote: Option<String>,
+}
+
 #[tauri::command]
 pub fn open_devtools(window: tauri::WebviewWindow) -> Result<(), String> {
     window.open_devtools();
@@ -468,6 +478,137 @@ pub fn commit(root: String, message: String) -> Result<String, ChinuuErrorDto> {
     Ok(full_id[..7].to_string())
 }
 
+struct BranchPushInfo {
+    branch: String,
+    remote: String,
+    remote_branch: String,
+    upstream_ref: String,
+    local_oid: git2::Oid,
+    ahead: usize,
+    behind: usize,
+}
+
+fn current_branch_name(repository: &Repository) -> Option<String> {
+    let head = repository.head().ok()?;
+    if !head.is_branch() {
+        return None;
+    }
+    head.shorthand().ok().map(str::to_string)
+}
+
+fn branch_push_info(repository: &Repository) -> Result<Option<BranchPushInfo>, ChinuuErrorDto> {
+    let Some(branch_name) = current_branch_name(repository) else {
+        return Ok(None);
+    };
+    let local_branch = repository
+        .find_branch(&branch_name, git2::BranchType::Local)
+        .map_err(|err| {
+            git_error(format!(
+                "failed to read branch {branch_name}: {}",
+                err.message()
+            ))
+        })?;
+    let upstream = match local_branch.upstream() {
+        Ok(upstream) => upstream,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(git_error(format!(
+                "failed to read upstream for {branch_name}: {}",
+                err.message()
+            )))
+        }
+    };
+    let upstream_ref = upstream.get();
+    let upstream_ref_name = upstream_ref.name()?.to_string();
+    let local_ref_name = format!("refs/heads/{branch_name}");
+    let remote_buf = repository.branch_upstream_remote(&local_ref_name)?;
+    let remote = remote_buf.as_str()?.to_string();
+    let remote_prefix = format!("refs/remotes/{remote}/");
+    let remote_branch = upstream_ref_name
+        .strip_prefix(&remote_prefix)
+        .unwrap_or(&branch_name)
+        .to_string();
+    let local_oid = local_branch
+        .get()
+        .target()
+        .ok_or_else(|| git_error(format!("branch {branch_name} has no commit")))?;
+    let upstream_oid = upstream_ref
+        .target()
+        .ok_or_else(|| git_error(format!("upstream branch {upstream_ref_name} has no commit")))?;
+    let (ahead, behind) = repository.graph_ahead_behind(local_oid, upstream_oid)?;
+    Ok(Some(BranchPushInfo {
+        branch: branch_name,
+        remote,
+        remote_branch,
+        upstream_ref: upstream_ref_name,
+        local_oid,
+        ahead,
+        behind,
+    }))
+}
+
+#[tauri::command]
+pub fn git_push_state(root: String) -> Result<GitPushState, ChinuuErrorDto> {
+    let (repository, _workdir) = open_repository(&root)?;
+    let branch = current_branch_name(&repository);
+    match branch_push_info(&repository)? {
+        Some(info) => Ok(GitPushState {
+            has_upstream: true,
+            ahead: info.ahead,
+            behind: info.behind,
+            branch: Some(info.branch),
+            remote: Some(info.remote),
+        }),
+        None => Ok(GitPushState {
+            has_upstream: false,
+            ahead: 0,
+            behind: 0,
+            branch,
+            remote: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub fn git_push(root: String) -> Result<String, ChinuuErrorDto> {
+    let (repository, workdir) = open_repository(&root)?;
+    let info = branch_push_info(&repository)?.ok_or_else(|| {
+        git_error(
+            "current branch has no upstream configured; set an upstream before pushing".to_string(),
+        )
+    })?;
+    if info.ahead == 0 {
+        return Ok("Everything up-to-date".to_string());
+    }
+    let refspec = format!(
+        "refs/heads/{}:refs/heads/{}",
+        info.branch, info.remote_branch
+    );
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&workdir)
+        .arg("push")
+        .arg(&info.remote)
+        .arg(&refspec)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|err| git_error(format!("failed to run git push: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("git push exited with {}", output.status)
+        };
+        return Err(git_error(message));
+    }
+    repository.reference(&info.upstream_ref, info.local_oid, true, "chinuu push")?;
+    Ok(format!("Pushed {} to {}", info.branch, info.remote))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -859,6 +1000,30 @@ mod tests {
         config.set_str("user.email", "test@chinuu.local").unwrap();
     }
 
+    fn configure_upstream(repo: &Repository, remote_dir: &std::path::Path) -> String {
+        let branch = current_branch_name(repo).unwrap();
+        let head_oid = repo.head().unwrap().target().unwrap();
+        repo.remote("origin", &path_string(remote_dir)).unwrap();
+        repo.reference(
+            &format!("refs/remotes/origin/{branch}"),
+            head_oid,
+            true,
+            "test upstream",
+        )
+        .unwrap();
+        let mut config = repo.config().unwrap();
+        config
+            .set_str(&format!("branch.{branch}.remote"), "origin")
+            .unwrap();
+        config
+            .set_str(
+                &format!("branch.{branch}.merge"),
+                &format!("refs/heads/{branch}"),
+            )
+            .unwrap();
+        branch
+    }
+
     #[test]
     fn stage_paths_stages_workdir_changes() {
         let dir = tempfile::tempdir().unwrap();
@@ -1087,6 +1252,79 @@ mod tests {
         assert_eq!(err.kind, "git");
         assert!(
             err.message.contains("no git repository"),
+            "unexpected message: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn git_push_state_reports_upstream_and_ahead_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        configure_identity(&repo);
+        Repository::init_bare(remote_dir.path()).unwrap();
+        fs::write(dir.path().join("note.md"), "one").unwrap();
+        commit_all(&repo, "initial");
+        let branch = configure_upstream(&repo, remote_dir.path());
+
+        let state = git_push_state(path_string(dir.path())).unwrap();
+        assert!(state.has_upstream);
+        assert_eq!(state.ahead, 0);
+        assert_eq!(state.branch.as_deref(), Some(branch.as_str()));
+        assert_eq!(state.remote.as_deref(), Some("origin"));
+
+        fs::write(dir.path().join("note.md"), "two").unwrap();
+        commit_all(&repo, "second");
+        let state = git_push_state(path_string(dir.path())).unwrap();
+        assert_eq!(state.ahead, 1);
+    }
+
+    #[test]
+    fn git_push_pushes_current_branch_to_upstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        configure_identity(&repo);
+        let remote = Repository::init_bare(remote_dir.path()).unwrap();
+        fs::write(dir.path().join("note.md"), "one").unwrap();
+        commit_all(&repo, "initial");
+        let branch = configure_upstream(&repo, remote_dir.path());
+        fs::write(dir.path().join("note.md"), "two").unwrap();
+        commit_all(&repo, "second");
+
+        let message = git_push(path_string(dir.path())).unwrap();
+
+        assert!(message.contains(&branch), "unexpected message: {message}");
+        let head_oid = repo.head().unwrap().target().unwrap();
+        let pushed = remote
+            .find_reference(&format!("refs/heads/{branch}"))
+            .unwrap()
+            .target()
+            .unwrap();
+        assert_eq!(pushed, head_oid);
+        let state = git_push_state(path_string(dir.path())).unwrap();
+        assert_eq!(state.ahead, 0);
+        assert_eq!(
+            git_push(path_string(dir.path())).unwrap(),
+            "Everything up-to-date"
+        );
+    }
+
+    #[test]
+    fn git_push_without_upstream_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        configure_identity(&repo);
+        fs::write(dir.path().join("note.md"), "one").unwrap();
+        commit_all(&repo, "initial");
+
+        let state = git_push_state(path_string(dir.path())).unwrap();
+        assert!(!state.has_upstream);
+        let err = git_push(path_string(dir.path())).unwrap_err();
+        assert_eq!(err.kind, "git");
+        assert!(
+            err.message.contains("upstream"),
             "unexpected message: {}",
             err.message
         );

@@ -5,6 +5,7 @@ export type {
   ChinuuFsIndex,
   ChinuuFsNode,
   ChinuuNoteContent,
+  GitPushState,
   GitStatusEntry,
 } from "./types";
 
@@ -17,11 +18,13 @@ export {
   deletePermanently,
   discardChanges,
   fileMetadata,
+  gitPushState,
   gitStatus,
   importMedia,
   indexFolder,
   moveNote,
   openNote,
+  pushChanges,
   renameFolder,
   renameNote,
   saveNote,

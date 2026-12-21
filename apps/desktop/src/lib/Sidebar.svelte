@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ChinuuFile, GitStatusEntry } from "@chinuu/api";
+  import type { ChinuuFile, GitPushState, GitStatusEntry } from "@chinuu/api";
   import type { FolderTree } from "./tree";
   import { layout, type ZoneId } from "./layout.svelte.ts";
   import PanelSlot from "./PanelSlot.svelte";
@@ -13,6 +13,7 @@
     folderTree,
     activeFilePath,
     gitEntries,
+    gitPushState,
     gitNoRepo,
     gitLoading,
     onOpenFile,
@@ -23,6 +24,7 @@
     onDiscard,
     onDiscardAll,
     onCommit,
+    onPush,
     onNewNote,
     onStartRename,
     onCopy,
@@ -45,6 +47,7 @@
     folderTree: FolderTree;
     activeFilePath: string | null;
     gitEntries: GitStatusEntry[] | null;
+    gitPushState: GitPushState | null;
     gitNoRepo: boolean;
     gitLoading: boolean;
     onOpenFile: (file: ChinuuFile) => void;
@@ -55,6 +58,7 @@
     onDiscard: (path: string) => void | Promise<void>;
     onDiscardAll: (paths: string[]) => void | Promise<void>;
     onCommit: (message: string) => Promise<boolean>;
+    onPush: () => Promise<string | null>;
     onNewNote: (dir: string) => void | Promise<void>;
     onStartRename: (path: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
@@ -114,6 +118,7 @@
       case "git":
         return {
           entries: gitEntries,
+          pushState: gitPushState,
           noRepository: gitNoRepo,
           loading: gitLoading,
           activePath: activeFilePath,
@@ -123,6 +128,7 @@
           onDiscard,
           onDiscardAll,
           onCommit,
+          onPush,
           onConfirmDiscard,
           onConfirmDiscardAll,
           onCopy,

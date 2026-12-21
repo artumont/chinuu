@@ -4,6 +4,7 @@ import type {
   ChinuuFolder,
   ChinuuFsIndex,
   ChinuuNoteContent,
+  GitPushState,
   GitStatusEntry,
 } from "./types";
 
@@ -95,6 +96,14 @@ export async function deletePermanently(
 
 export async function gitStatus(root: string): Promise<GitStatusEntry[]> {
   return invoke<GitStatusEntry[]>("git_status", { root });
+}
+
+export async function gitPushState(root: string): Promise<GitPushState> {
+  return invoke<GitPushState>("git_push_state", { root });
+}
+
+export async function pushChanges(root: string): Promise<string> {
+  return invoke<string>("git_push", { root });
 }
 
 export async function stagePaths(root: string, paths: string[]): Promise<void> {

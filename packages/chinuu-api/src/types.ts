@@ -36,3 +36,11 @@ export interface GitStatusEntry {
   staged: boolean;
   unstaged: boolean;
 }
+
+export interface GitPushState {
+  hasUpstream: boolean;
+  ahead: number;
+  behind: number;
+  branch: string | null;
+  remote: string | null;
+}
