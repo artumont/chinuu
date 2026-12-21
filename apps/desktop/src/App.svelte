@@ -6,6 +6,10 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { confirm, message, open } from "@tauri-apps/plugin-dialog";
   import {
+    readText as readClipboardText,
+    writeText as writeClipboardText,
+  } from "@tauri-apps/plugin-clipboard-manager";
+  import {
     commitChanges,
     copyNote,
     createFolder,
@@ -669,12 +673,7 @@
   }
 
   function copyToClipboard(text: string, label: string) {
-    const clipboard = navigator.clipboard;
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      errorMessage = `Could not copy ${label}: clipboard is unavailable`;
-      return;
-    }
-    void clipboard.writeText(text).then(
+    void writeClipboardText(text).then(
       () => {
         errorMessage = null;
       },
@@ -1946,13 +1945,8 @@
     if (!target) return;
     const text = selectedEditorText(target);
     if (text === null) return;
-    const clipboard = navigator.clipboard;
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      errorMessage = "Could not copy selection: clipboard is unavailable";
-      return;
-    }
     try {
-      await clipboard.writeText(text);
+      await writeClipboardText(text);
       errorMessage = null;
     } catch (error) {
       errorMessage = `Could not copy selection: ${formatError(error)}`;
@@ -1965,13 +1959,8 @@
     const text = selectedEditorText(target);
     if (text === null) return;
     const tabPath = activeNoteTab?.file.path;
-    const clipboard = navigator.clipboard;
-    if (!clipboard || typeof clipboard.writeText !== "function") {
-      errorMessage = "Could not cut selection: clipboard is unavailable";
-      return;
-    }
     try {
-      await clipboard.writeText(text);
+      await writeClipboardText(text);
     } catch (error) {
       errorMessage = `Could not cut selection: ${formatError(error)}`;
       return;
@@ -1991,13 +1980,8 @@
     const target = focusActiveEditor();
     if (!target) return;
     const tabPath = activeNoteTab?.file.path;
-    const clipboard = navigator.clipboard;
-    if (!clipboard || typeof clipboard.readText !== "function") {
-      errorMessage = "Could not paste: clipboard is unavailable";
-      return;
-    }
     try {
-      const text = await clipboard.readText();
+      const text = await readClipboardText();
       if (!text || activeNoteTab?.file.path !== tabPath) return;
       target.view.dispatch({
         ...target.view.state.replaceSelection(text),
