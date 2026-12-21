@@ -1,4 +1,4 @@
-# Builds prerelease bundles from the `nightly` branch once a day. Each run
+# Builds prerelease bundles from the default branch once a day. Each run
 # creates its own dated tag and release, and builds with a matching prerelease
 # version derived from the current stable version.
 name: nightly
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: nightly
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: create nightly prerelease
         id: release
@@ -52,7 +52,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$sha" \
             --title "Nightly ${version}" \
-            --notes "Nightly build from nightly at ${sha}." \
+            --notes "Nightly build at ${sha}." \
             --prerelease
           release_id=$(gh release view "$tag" \
             --repo "$GITHUB_REPOSITORY" \
