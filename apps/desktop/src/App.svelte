@@ -17,6 +17,7 @@
     deletePermanently,
     discardChanges,
     fileMetadata,
+    folderExists,
     getMetadataFields,
     gitPushState,
     gitStatus,
@@ -87,6 +88,13 @@
     type DropPoint,
   } from "./lib/noteDrop";
   import { isImageFile } from "./lib/noteMeta";
+  import {
+    addRecentFolder,
+    loadRecentFolders,
+    removeRecentFolder,
+    saveRecentFolders,
+    type RecentFolder,
+  } from "./lib/recentFolders";
   import { ICON_COLOR_NAMES, iconPaletteFor } from "./lib/iconColors";
   import {
     config,
@@ -144,6 +152,7 @@
   let errorMessage = $state<string | null>(null);
   let gitEntries = $state<GitStatusEntry[] | null>(null);
   let gitPushInfo = $state<GitPushState | null>(null);
+  let recentFolders = $state<RecentFolder[]>([]);
   let gitNoRepo = $state(false);
   let gitLoading = $state(false);
   let editorPane = $state<HTMLDivElement | null>(null);
@@ -305,6 +314,10 @@
       handle.destroy();
       editor = null;
     };
+  });
+
+  onMount(() => {
+    void refreshRecentFolders();
   });
 
   onMount(() => {
@@ -1092,13 +1105,44 @@
     }
   }
 
+  async function refreshRecentFolders() {
+    const stored = loadRecentFolders();
+    if (stored.length === 0) {
+      recentFolders = [];
+      return;
+    }
+    const checked = await Promise.all(
+      stored.map(async (folder) => ({
+        folder,
+        exists: await folderExists(folder.path).catch(() => false),
+      })),
+    );
+    const existing = checked
+      .filter((entry) => entry.exists)
+      .map((entry) => entry.folder);
+    recentFolders =
+      existing.length === stored.length
+        ? existing
+        : saveRecentFolders(existing);
+  }
+
+  async function openRecentFolder(path: string) {
+    const exists = await folderExists(path).catch(() => false);
+    if (!exists) {
+      recentFolders = removeRecentFolder(path);
+      errorMessage = `Recent folder no longer exists: ${path}`;
+      return;
+    }
+    await loadNewFolder(path);
+  }
+
   function claimEpoch(): number {
     stateEpoch += 1;
     return stateEpoch;
   }
 
-  async function loadNewFolder(root: string) {
-    if (!(await confirmDirtyTabs())) return;
+  async function loadNewFolder(root: string): Promise<boolean> {
+    if (!(await confirmDirtyTabs())) return false;
     const epoch = claimEpoch();
     workspaceEpoch += 1;
     clearAutosaveTimer();
@@ -1106,9 +1150,11 @@
     gitLoading = false;
     try {
       const index = await indexFolder(root);
-      if (epoch !== stateEpoch) return;
+      if (epoch !== stateEpoch) return false;
       const workspaceResult = await loadWorkspaceConfig(index.rootPath);
-      if (epoch !== stateEpoch || workspaceResult.status === "stale") return;
+      if (epoch !== stateEpoch || workspaceResult.status === "stale") {
+        return false;
+      }
       layout.applyConfigLayout();
       fsIndex = index;
       clearAutosaveTimer();
@@ -1125,10 +1171,13 @@
       gitPushInfo = null;
       gitNoRepo = false;
       lastGitSyncKey = null;
+      recentFolders = addRecentFolder(index.rootPath);
       if (editor) editor.setState(editor.createState(""));
+      return true;
     } catch (error) {
-      if (epoch !== stateEpoch) return;
+      if (epoch !== stateEpoch) return false;
       errorMessage = formatError(error);
+      return false;
     }
   }
 
@@ -2735,7 +2784,9 @@
         {#if !folderTree}
           <StartScreen
             bind:this={startScreen}
+            {recentFolders}
             onOpenFolder={openFolderDialog}
+            onOpenRecent={openRecentFolder}
             onSettings={openSettingsTab}
             onQuit={() => requestQuit(false)}
           />

@@ -10,6 +10,7 @@ pub fn run() {
             commands::index_folder,
             commands::open_note,
             commands::file_metadata,
+            commands::folder_exists,
             commands::save_note,
             commands::create_note,
             commands::delete_note,

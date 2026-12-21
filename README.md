@@ -1,4 +1,4 @@
-# chinuu
+![chinuu banner](docs/assets/banner.svg)
 
 Local-first Markdown desktop editor that works directly on folders of plain files. Notes stay as normal `.md` files on disk; there is no database or proprietary vault format. Built with Tauri 2, Svelte 5, CodeMirror 6, and Rust.
 
@@ -22,6 +22,7 @@ Editor view with Manager sidebar, live Markdown preview, inline image embed, and
 ### Markdown
 
 - GitHub-flavored Markdown tables, task lists, headings, links, inline code, and fenced code blocks.
+- Fenced code blocks with a language header, SVG language icon, language picker, and line numbers.
 - KaTeX math and Mermaid diagrams rendered inline.
 - YAML frontmatter properties, metadata completion, and a metadata editor modal.
 - Wiki links (`[[Note]]`) and workspace file links.
@@ -30,10 +31,11 @@ Editor view with Manager sidebar, live Markdown preview, inline image embed, and
 
 ### Workspace
 
+- Start dashboard with quick actions and persistent recent folders.
 - Opens any folder without converting it into a vault.
 - Gitignore-aware file tree that skips hidden files and symlinks.
 - Manager panel with notes, shortcuts, recent files, tags, properties, and folder tree.
-- Git status and commit panel powered by `git2`.
+- Git status, staging, discard, commit, and push panel. Repository state uses `git2`; pushes use the system `git` CLI.
 - Resizable left and right panel zones with persisted layout state.
 - User settings stored in `localStorage` and workspace overrides stored in `.chinuu-workspace`.
 - Settings open as an editor tab, covering appearance, editor, keybindings, files, layout, and plugins.
@@ -46,7 +48,7 @@ Image files open in an asset-backed preview tab instead of being read as UTF-8 t
 
 ## Status
 
-Early development. The desktop app currently covers folder opening, file tree, Markdown editing, tabs, autosave, themes, metadata, wiki links, images, image previews, drag and drop, git status, and settings. Remaining work is tracked in [`docs/decisions/roadmap.md`](docs/decisions/roadmap.md).
+Early development. The desktop app currently covers folder opening, recent folders, file tree, Markdown editing, tabs, autosave, themes, metadata, wiki links, images, image previews, drag and drop, git status, commit and push, and settings. Remaining work is tracked in [`docs/decisions/roadmap.md`](docs/decisions/roadmap.md).
 
 ## Project layout
 

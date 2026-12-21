@@ -20,6 +20,10 @@ export async function fileMetadata(path: string): Promise<ChinuuFile> {
   return invoke<ChinuuFile>("file_metadata", { path });
 }
 
+export async function folderExists(path: string): Promise<boolean> {
+  return invoke<boolean>("folder_exists", { path });
+}
+
 export async function saveNote(
   path: string,
   content: string,

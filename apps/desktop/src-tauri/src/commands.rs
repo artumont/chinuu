@@ -129,6 +129,11 @@ pub fn file_metadata(path: String) -> Result<types::File, ChinuuErrorDto> {
 }
 
 #[tauri::command]
+pub fn folder_exists(path: String) -> bool {
+    std::path::Path::new(&path).is_dir()
+}
+
+#[tauri::command]
 pub fn save_note(path: String, content: String) -> Result<types::File, ChinuuErrorDto> {
     let file = reader::new_file(path)?;
     writer::write_string(&file, content).map_err(ChinuuErrorDto::from)

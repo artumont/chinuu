@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" role="img" aria-label="chinuu banner">
+  <rect x="1" y="1" width="1198" height="278" rx="24" fill="#16181d" stroke="#2c313c" stroke-width="2" />
+  <g transform="translate(88 88) scale(0.8125)">
+    <mask id="chinuu-banner-cutout">
+      <rect width="128" height="128" fill="white" />
+      <circle cx="64" cy="64" r="16.5" fill="black" />
+    </mask>
+    <rect x="16" y="16" width="96" height="96" rx="24" fill="#7aa2f7" mask="url(#chinuu-banner-cutout)" />
+  </g>
+  <text x="220" y="148" fill="#7aa2f7" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="64" font-weight="650" letter-spacing="1">chinuu</text>
+  <text x="222" y="190" fill="#8b93a7" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="22">Limitless Markdown editing, done the Vim way.</text>
+</svg>

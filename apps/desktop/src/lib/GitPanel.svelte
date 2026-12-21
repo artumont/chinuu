@@ -300,29 +300,28 @@
         placeholder="Message"
         bind:value={commitMessage}
       />
-      <button
-        type="submit"
-        class="btn primary git-commit-button"
-        disabled={!canCommit || committing}
-      >
-        {committing ? "Committing…" : "Commit"}
-      </button>
-    </form>
-
-    <div class="git-push-row">
-      <button
-        type="button"
-        class="btn git-push-button"
-        disabled={!canPush}
-        title={pushTitle}
-        onclick={() => void submitPush()}
-      >
-        {pushing ? "Pushing…" : "Push"}
-      </button>
+      <div class="git-commit-actions">
+        <button
+          type="submit"
+          class="btn primary git-commit-button"
+          disabled={!canCommit || committing}
+        >
+          {committing ? "Committing…" : "Commit"}
+        </button>
+        <button
+          type="button"
+          class="btn git-push-button"
+          disabled={!canPush}
+          title={pushTitle}
+          onclick={() => void submitPush()}
+        >
+          {pushing ? "Pushing…" : "Push"}
+        </button>
+      </div>
       {#if pushMessage}
         <span class="git-push-feedback" role="status">{pushMessage}</span>
       {/if}
-    </div>
+    </form>
 
     <div
       class="git-list"

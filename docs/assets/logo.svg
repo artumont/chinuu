@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="chinuu logo">
+  <mask id="chinuu-logo-cutout">
+    <rect width="128" height="128" fill="white" />
+    <circle cx="64" cy="64" r="16.5" fill="black" />
+  </mask>
+  <rect x="16" y="16" width="96" height="96" rx="24" fill="#7aa2f7" mask="url(#chinuu-logo-cutout)" />
+</svg>
