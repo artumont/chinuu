@@ -258,6 +258,10 @@
       vimModeCallback: (mode) => {
         editorVimMode = mode;
       },
+      clipboard: {
+        readText: readClipboardText,
+        writeText: writeClipboardText,
+      },
       onUpdate: (update) => {
         if (!update.docChanged) return;
         const tab = activeNoteTab;

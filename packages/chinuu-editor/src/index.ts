@@ -7,7 +7,7 @@
 
 export { initEditor } from "./editor/initEditor.ts";
 export type { EditorHandle } from "./editor/initEditor.ts";
-export type { EditorOptions } from "./editor/options.ts";
+export type { ClipboardAdapter, EditorOptions } from "./editor/options.ts";
 
 export { builtinFeatures, defaultFeatures } from "./features/index.ts";
 export {

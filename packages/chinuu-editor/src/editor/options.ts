@@ -15,6 +15,11 @@ import type {
 import type { MenuSection } from "../menu/types.ts";
 import type { ChinuuTheme } from "../theme/index.ts";
 
+export interface ClipboardAdapter {
+  readText(): Promise<string>;
+  writeText(text: string): Promise<void>;
+}
+
 export interface EditorOptions {
   /** Colour theme. Defaults to `chinuuLight`. */
   readonly theme?: ChinuuTheme;
@@ -74,6 +79,14 @@ export interface EditorOptions {
   readonly onNextTab?: () => void;
   /** Vim normal-mode `gT`: switch to the previous editor tab. */
   readonly onPreviousTab?: () => void;
+  /**
+   * System clipboard used by vim's `+` register and normal-mode paste.
+   *
+   * When supplied, `p` and `P` paste the host clipboard and yanks or deletes
+   * keep it in sync. Without it the editor falls back to codemirror-vim's own
+   * `navigator.clipboard` handling.
+   */
+  readonly clipboard?: ClipboardAdapter;
   /**
    * Maps an image path from the document onto something the webview can load.
    *

@@ -36,6 +36,7 @@ import { insertionSpec } from "./insertion.ts";
 import type { EditorOptions } from "./options.ts";
 import { attachTabNavigation } from "./tabNavigation.ts";
 import { attachVimBridge } from "./vimBridge.ts";
+import { attachVimClipboard } from "./vimClipboard.ts";
 
 export interface EditorHandle {
   /** Underlying CM6 view, for widgets and file wiring. */
@@ -131,6 +132,9 @@ export const initEditor = (
 
   let detachVimBridge = attachVimBridge(view, options.vimModeCallback);
   const detachTabNavigation = attachTabNavigation(view, options);
+  const detachVimClipboard = options.clipboard
+    ? attachVimClipboard(options.clipboard)
+    : () => {};
 
   applyModeClass(view, currentMode);
 
@@ -222,6 +226,7 @@ export const initEditor = (
     destroy: () => {
       // Detach first: the handler closes over the caller's callback, and leaving it
       // attached would keep calling into a view that is being torn down.
+      detachVimClipboard();
       detachTabNavigation();
       detachVimBridge();
       view.destroy();
