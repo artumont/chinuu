@@ -9,7 +9,10 @@ const MAX_RECENT_FOLDERS = 8;
 
 function folderName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
-  const separator = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const separator = Math.max(
+    trimmed.lastIndexOf("/"),
+    trimmed.lastIndexOf("\\"),
+  );
   return (separator >= 0 ? trimmed.slice(separator + 1) : trimmed) || path;
 }
 
@@ -73,6 +76,8 @@ export function removeRecentFolder(path: string): RecentFolder[] {
   return writeStored(readStored().filter((folder) => folder.path !== path));
 }
 
-export function saveRecentFolders(folders: readonly RecentFolder[]): RecentFolder[] {
+export function saveRecentFolders(
+  folders: readonly RecentFolder[],
+): RecentFolder[] {
   return writeStored(folders);
 }
