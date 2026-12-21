@@ -1,5 +1,5 @@
-# Builds stable bundles for a `vX.Y.Z` tag on `stable` and publishes them as a
-# draft release. A human reviews the draft and publishes it.
+# Builds stable bundles for a `vX.Y.Z` tag on the default branch and publishes
+# them as a draft release. A human reviews the draft and publishes it.
 name: release
 on:
   push:
@@ -30,6 +30,7 @@ jobs:
       - name: check tag, branch and version
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
@@ -38,9 +39,11 @@ jobs:
             exit 1
           fi
 
-          git fetch origin stable
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/stable; then
-            echo "Tag $tag is not on the stable branch."
+          base_branch="$DEFAULT_BRANCH"
+          git fetch origin "$base_branch"
+          base_ref="origin/$base_branch"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "$base_ref"; then
+            echo "Tag $tag is not on the $base_branch branch."
             exit 1
           fi
 
