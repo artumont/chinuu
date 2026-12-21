@@ -40,10 +40,12 @@ jobs:
           set -euo pipefail
           config="apps/desktop/src-tauri/tauri.conf.json"
           base=$(node -p "require('./${config}').version")
-          base="${base%%-*}"
+          base="${base%%[-+]*}"
           date=$(date -u +%Y%m%d)
-          version="${base}-nightly.${date}.${GITHUB_RUN_NUMBER}"
-          tag="v${version}"
+          # MSI prerelease identifiers must be numeric and <= 65535.
+          day=$(( $(date -u +%s) / 86400 ))
+          version="${base}-${day}"
+          tag="v${base}-nightly.${date}"
           sha=$(git rev-parse HEAD)
           gh release delete "$tag" \
             --repo "$GITHUB_REPOSITORY" \
@@ -51,8 +53,8 @@ jobs:
           gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$sha" \
-            --title "Nightly ${version}" \
-            --notes "Nightly build at ${sha}." \
+            --title "Nightly ${date}" \
+            --notes "Nightly build at ${sha}. Version ${version}." \
             --prerelease
           release_id=$(gh release view "$tag" \
             --repo "$GITHUB_REPOSITORY" \
