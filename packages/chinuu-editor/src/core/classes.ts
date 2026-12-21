@@ -10,7 +10,13 @@ export const CLASS = {
   code: "cm-md-code",
   /** The language picker on a fence's opening line. */
   codeLanguage: "cm-md-code-language",
-  /** The opening fence line, which anchors the picker to the block's top-right. */
+  /** The language logo shown in the picker. */
+  codeLanguageIcon: "cm-md-code-language-icon",
+  /** The language name shown in the picker. */
+  codeLanguageLabel: "cm-md-code-language-label",
+  /** The native select overlaid on the picker. */
+  codeLanguageSelect: "cm-md-code-language-select",
+  /** The opening fence line, which anchors the picker to the block's top-left. */
   codeOpen: "cm-md-code-open",
   /** A code line carrying a number in its left gutter. */
   codeLine: "cm-md-code-line",

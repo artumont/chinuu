@@ -7,6 +7,7 @@ import { languages } from "@codemirror/language-data";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { CLASS } from "../core/classes.ts";
 import type { DecorationRule } from "../livePreview/types.ts";
+import { languageIconFor } from "./languageIcons.ts";
 import { nodeAtPos } from "./shared/widget.ts";
 import type { EditorFeature } from "./types.ts";
 
@@ -84,8 +85,32 @@ class LanguagePickerWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
+    const wrapper = document.createElement("div");
+    wrapper.className = CLASS.codeLanguage;
+
+    const matched = this.language
+      ? LanguageDescription.matchLanguageName(choices, this.language)
+      : null;
+    const label = matched?.name ?? (this.language || "Plain text");
+    const iconLanguage = matched
+      ? (matched.alias?.[0] ?? matched.name)
+      : this.language;
+
+    const icon = document.createElement("span");
+    icon.className = CLASS.codeLanguageIcon;
+    icon.setAttribute("aria-hidden", "true");
+    const parsed = new DOMParser().parseFromString(
+      languageIconFor(iconLanguage),
+      "image/svg+xml",
+    );
+    icon.appendChild(document.importNode(parsed.documentElement, true));
+
+    const name = document.createElement("span");
+    name.className = CLASS.codeLanguageLabel;
+    name.textContent = label;
+
     const select = document.createElement("select");
-    select.className = CLASS.codeLanguage;
+    select.className = CLASS.codeLanguageSelect;
     select.setAttribute("aria-label", "Code block language");
     select.title = "Code block language";
 
@@ -105,15 +130,13 @@ class LanguagePickerWidget extends WidgetType {
 
     // Resolve the fence text to an option the same way the parser does, so the
     // picker reflects what is actually being highlighted.
-    const matched = this.language
-      ? LanguageDescription.matchLanguageName(choices, this.language)
-      : null;
     select.value = matched?.name ?? "";
 
     // Keep the mousedown away from the content DOM: CM6 would otherwise move the
     // caret and pull focus out of the select before the dropdown opens.
-    select.addEventListener("mousedown", (event) => event.stopPropagation());
-    return select;
+    wrapper.addEventListener("mousedown", (event) => event.stopPropagation());
+    wrapper.append(icon, name, select);
+    return wrapper;
   }
 }
 
@@ -224,7 +247,7 @@ const languagePicks = EditorView.domEventHandlers({
   change(event, view) {
     const target = event.target;
     if (!(target instanceof HTMLSelectElement)) return false;
-    if (!target.classList.contains(CLASS.codeLanguage)) return false;
+    if (!target.classList.contains(CLASS.codeLanguageSelect)) return false;
 
     const description = LanguageDescription.matchLanguageName(
       choices,

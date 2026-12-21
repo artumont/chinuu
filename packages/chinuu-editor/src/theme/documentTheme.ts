@@ -135,11 +135,22 @@ export const documentTheme = EditorView.theme({
 
   // Fenced code. `FencedCode` includes the fence lines, whose content is hidden,
   // so the block gets blank first/last lines that read as padding.
+  //
+  // The background sits on a pseudo-element below CM6's selection layer
+  // (z-index -2), so selection stays visible over the block.
   [`.${CLASS.code}`]: {
-    backgroundColor: v("codeBackground"),
+    position: "relative",
     fontFamily: v("fontMono"),
     fontSize: "0.9em",
     lineHeight: "1.55",
+  },
+  [`.${CLASS.code}::after`]: {
+    content: '""',
+    position: "absolute",
+    inset: "0",
+    zIndex: "-3",
+    pointerEvents: "none",
+    backgroundColor: v("codeBackground"),
   },
 
   // Inline code box. Applied as a mark decoration on the `InlineCode` node only.
@@ -169,27 +180,48 @@ export const documentTheme = EditorView.theme({
     verticalAlign: "middle",
   },
 
-  // The language chip. A point widget sitting where the hidden info string was,
-  // so the opening fence line shows `ts` instead of nothing.
-  // Anchors the picker. The opening fence line is the top of the block, so the
-  // picker can sit at its right edge with absolute positioning which keeps it
-  // out of flow, unlike a float, so it cannot disturb CM6's line measurement.
+  // The language header. A point widget sitting where the hidden info string
+  // was, so the opening fence line shows the language logo and name instead of
+  // nothing.
   [`.${CLASS.codeOpen}`]: { position: "relative" },
 
   [`.${CLASS.codeLanguage}`]: {
-    position: "absolute",
-    top: "0.1em",
-    right: "0.5em",
+    position: "relative",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.4em",
     fontFamily: v("fontMono"),
     fontSize: "0.72em",
     color: v("mark"),
-    backgroundColor: v("codeBackground"),
-    border: "none",
-    padding: "0 1.2em 0 0.3em",
+    padding: "0 0.3em",
     lineHeight: "1.6",
     cursor: "pointer",
+    userSelect: "none",
   },
   [`.${CLASS.codeLanguage}:hover`]: { color: v("foreground") },
+  [`.${CLASS.codeLanguageIcon}`]: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: "0",
+    width: "1.15em",
+    height: "1.15em",
+  },
+  [`.${CLASS.codeLanguageIcon} svg`]: {
+    display: "block",
+    width: "100%",
+    height: "100%",
+  },
+  [`.${CLASS.codeLanguageLabel}`]: { whiteSpace: "nowrap" },
+  [`.${CLASS.codeLanguageSelect}`]: {
+    position: "absolute",
+    inset: "0",
+    width: "100%",
+    height: "100%",
+    opacity: "0",
+    cursor: "pointer",
+    fontSize: "1em",
+  },
 
   // The line-number gutter. `::before` rather than a widget, so the numbers stay
   // out of selections and the clipboard.
