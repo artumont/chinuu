@@ -18,6 +18,7 @@ export {
   deletePermanently,
   discardChanges,
   fileMetadata,
+  folderExists,
   gitPushState,
   gitStatus,
   importMedia,

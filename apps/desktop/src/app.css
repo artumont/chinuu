@@ -664,12 +664,13 @@ html.resizing-column * {
 
 .git-commit-form {
   display: flex;
+  flex-direction: column;
   gap: 4px;
   margin-bottom: 8px;
 }
 
 .git-commit-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   padding: 4px 6px;
   border: 1px solid var(--border);
@@ -685,26 +686,22 @@ html.resizing-column * {
   outline-offset: -1px;
 }
 
-.git-commit-button {
-  flex: 0 0 auto;
-  padding: 4px 8px;
-  font-size: 12px;
-}
-
-.git-push-row {
+.git-commit-actions {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 4px;
+  width: 100%;
 }
 
+.git-commit-button,
 .git-push-button {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
   padding: 4px 8px;
   font-size: 12px;
 }
 
 .git-push-feedback {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -960,22 +957,23 @@ html.resizing-column * {
   align-items: center;
   justify-content: center;
   padding: 48px 24px;
+  overflow: auto;
   background: var(--bg);
   color: var(--text);
 }
 
 .start-column {
-  width: min(100%, 40ch);
+  width: min(100%, 760px);
   display: flex;
   flex-direction: column;
-  gap: 40px;
+  gap: 28px;
 }
 
 .start-header {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: center;
 }
 
@@ -994,19 +992,48 @@ html.resizing-column * {
   font-size: 12px;
 }
 
+.start-content {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.start-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+
+.start-panel-title {
+  margin: 0 0 2px;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .start-actions {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .start-action {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 16px;
   width: 100%;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: 8px 10px;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -1014,6 +1041,26 @@ html.resizing-column * {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.start-action-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.start-action-label,
+.start-action-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-action-sub {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .start-action:hover,
@@ -1029,14 +1076,29 @@ html.resizing-column * {
 }
 
 .start-action-hint {
+  flex: 0 0 auto;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+.start-empty {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .start-footer {
   font-size: 11px;
   letter-spacing: 0.04em;
   text-align: center;
+}
+
+@media (max-width: 620px) {
+  .start-content {
+    grid-template-columns: 1fr;
+  }
 }
 
 .placeholder {
