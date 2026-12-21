@@ -61,6 +61,23 @@
     })),
   );
 
+  const MARKDOWN_FACTS = [
+    "Markdown was created by John Gruber in 2004.",
+    "The name Markdown is a play on markup.",
+    "The original Markdown implementation was a Perl script called Markdown.pl.",
+    "Markdown was designed to be readable as plain text and convertible to HTML.",
+    "Aaron Swartz gave early feedback on Markdown's syntax.",
+    "Original Markdown only had indented code blocks; fenced blocks came later.",
+    "MultiMarkdown arrived in 2005 with tables, footnotes, and metadata.",
+    "Pandoc was released in 2006 and made Markdown easy to convert to other formats.",
+    "GitHub Flavored Markdown added tables, task lists, and other extensions.",
+    "CommonMark arrived in 2014 as an attempt to standardize Markdown.",
+    "Daring Fireball is where Gruber announced and documented Markdown.",
+    "Markdown's syntax drew from plain-text email and Usenet conventions.",
+  ] as const;
+  const motd =
+    MARKDOWN_FACTS[Math.floor(Date.now() / 86_400_000) % MARKDOWN_FACTS.length];
+
   const itemCount = $derived(actions.length + recentItems.length);
   let selectedIndex = $state(0);
 
@@ -95,22 +112,19 @@
 
 <section class="start-screen" aria-label="chinuu start">
   <div class="start-shell">
-    <header class="start-brand">
-      <span class="start-logo" aria-hidden="true">c</span>
-      <div class="start-brand-copy">
-        <h1 class="start-wordmark">chinuu</h1>
-        <p class="start-tagline">Local-first markdown, vim inside</p>
-      </div>
-      <span class="start-version">v{desktopPackage.version}</span>
+    <header class="start-header">
+      <span class="start-logo" aria-hidden="true"></span>
+      <h1 class="start-wordmark">chinuu</h1>
+      <p class="start-motd">{motd}</p>
     </header>
 
     <div
-      class="start-card"
+      class="start-lists"
       role="listbox"
       aria-label="Start actions and recent folders"
     >
-      <section class="start-section" role="group" aria-label="Actions">
-        <h2 class="start-section-title">Quick actions</h2>
+      <section class="start-card" role="group" aria-label="Actions">
+        <h2 class="start-section-title">Actions</h2>
         <div class="start-list">
           {#each actions as action, index (action.id)}
             <button
@@ -141,10 +155,8 @@
         </div>
       </section>
 
-      <div class="start-divider" aria-hidden="true"></div>
-
-      <section class="start-section" role="group" aria-label="Recent folders">
-        <h2 class="start-section-title">Recent folders</h2>
+      <section class="start-card" role="group" aria-label="Folders">
+        <h2 class="start-section-title">Folders</h2>
         {#if recentItems.length > 0}
           <div class="start-list">
             {#each recentItems as item, index (item.id)}
@@ -172,18 +184,15 @@
           </div>
         {:else}
           <div class="start-empty">
-            <span class="start-empty-icon" aria-hidden="true">
-              {@render iconFolder()}
-            </span>
-            <span>
-              <span class="start-empty-title">No recent folders yet</span>
-              <span class="start-empty-copy">
-                Open a folder to see it here next time.
-              </span>
+            <span class="start-empty-title">No recent folders yet</span>
+            <span class="start-empty-copy">
+              Open a folder to see it here next time.
             </span>
           </div>
         {/if}
       </section>
     </div>
+
+    <footer class="start-footer">v{desktopPackage.version}</footer>
   </div>
 </section>
