@@ -49,6 +49,13 @@ flowchart LR
 - Native drag and drop uses Tauri's `onDragDropEvent`, maps the drop point to a CodeMirror document position, and inserts the resulting Markdown at the caret.
 - External images are copied into `<noteDir>/media` by `import_media` with collision-safe names. Existing workspace images are referenced in place. Other files insert encoded Markdown reference links.
 
+## Moving files and folders
+
+- Dragging a note or folder onto a folder row, breadcrumb, or folder section moves it into that folder with a filesystem move. The Files panel and Manager support the same drop targets.
+- Order inside a folder stays alphabetical from `tree.ts`. Chinuu does not persist a separate manual order in workspace config; the filesystem layout is the single source of truth.
+- Drops into the current parent folder are ignored, and moving a folder into itself or a descendant is rejected in the UI and in `move_folder`.
+- Existing files are never overwritten by a move. Open tabs and editor state are repointed to the new path after a move.
+
 ## Git
 
 - Git status runs in the desktop crate with `git2`, not in `chinuu-core`.

@@ -29,7 +29,8 @@ flowchart LR
 
 ## Layout persistence
 
-- Layout changes update the user layout baseline and the open workspace file when a workspace is present.
+- Layout changes update the user layout baseline and, when the workspace file already exists, the workspace layout.
+- Layout changes do not create a missing `.chinuu-workspace` file.
 - New folders without a workspace layout inherit the latest user layout.
 - A workspace file with a layout overrides the user baseline.
 - Layout state includes side zones, panel order, hidden panels, active panel per zone, and side zone widths.
@@ -43,7 +44,7 @@ flowchart LR
 ## Workspace file behavior
 
 - Invalid `.chinuu-workspace` JSON falls back to user settings and reports the parse error in the UI.
-- A missing workspace file leaves the folder writable; the app creates the file when a setting changes.
+- A missing workspace file leaves the folder writable; the app creates the file when a workspace-scoped setting changes. Layout-only changes do not create it.
 
 ## Migration
 

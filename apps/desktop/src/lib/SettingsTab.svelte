@@ -101,7 +101,7 @@
   const pluginsPreview = $derived(JSON.stringify(displayed.plugins, null, 2));
   const layoutScopeNote = $derived(
     workspaceState.root !== null
-      ? `Layout changes save to user settings and the workspace config (${workspaceState.root}/.chinuu-workspace). Workspace layout overrides the user baseline.`
+      ? `Layout changes save to user settings and update the workspace config (${workspaceState.root}/.chinuu-workspace) when the file already exists. Workspace layout overrides the user baseline.`
       : "Layout changes save to user settings as the baseline for new folders.",
   );
   const activePanelsSummary = $derived(

@@ -157,6 +157,12 @@ pub fn move_note(path: String, dest_dir: String) -> Result<types::File, ChinuuEr
 }
 
 #[tauri::command]
+pub fn move_folder(path: String, dest_dir: String) -> Result<types::Folder, ChinuuErrorDto> {
+    let folder = reader::new_folder(path)?;
+    manager::move_folder(&folder, dest_dir).map_err(ChinuuErrorDto::from)
+}
+
+#[tauri::command]
 pub fn copy_note(path: String, dest_dir: String) -> Result<types::File, ChinuuErrorDto> {
     let file = reader::new_file(path)?;
     manager::copy_file(&file, dest_dir).map_err(ChinuuErrorDto::from)
@@ -784,6 +790,41 @@ mod tests {
             fs::canonicalize(dest_dir.join("note.md")).unwrap()
         );
         assert!(file.path.exists());
+    }
+
+    #[test]
+    fn move_folder_moves_directory_to_dest_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_dir = dir.path().join("source");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+        let folder = source_dir.join("notes");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("note.md"), "hello").unwrap();
+
+        let moved = move_folder(path_string(&folder), path_string(&dest_dir)).unwrap();
+
+        assert!(!folder.exists());
+        assert_eq!(moved.path, fs::canonicalize(dest_dir.join("notes")).unwrap());
+        assert_eq!(
+            fs::read_to_string(moved.path.join("note.md")).unwrap(),
+            "hello"
+        );
+    }
+
+    #[test]
+    fn move_folder_rejects_descendant_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("notes");
+        let child = folder.join("daily");
+        fs::create_dir_all(&child).unwrap();
+
+        let err = move_folder(path_string(&folder), path_string(&child)).unwrap_err();
+
+        assert_eq!(err.kind, "invalid-move");
+        assert!(folder.exists());
+        assert!(child.exists());
     }
 
     #[test]

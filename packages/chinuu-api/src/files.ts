@@ -49,6 +49,13 @@ export async function moveNote(
   return invoke<ChinuuFile>("move_note", { path, destDir });
 }
 
+export async function moveFolder(
+  path: string,
+  destDir: string,
+): Promise<ChinuuFolder> {
+  return invoke<ChinuuFolder>("move_folder", { path, destDir });
+}
+
 export async function copyNote(
   path: string,
   destDir: string,

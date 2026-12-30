@@ -904,12 +904,14 @@ export function clearKeybindingOverrides(scope: ConfigScope): void {
 export function persistLayoutConfig(layoutConfig: LayoutConfig): void {
   const snapshot = cloneValue(layoutConfig);
   userLayer.layout = cloneValue(snapshot);
-  if (workspaceState.root !== null) {
+  const updateWorkspace =
+    workspaceState.root !== null && workspaceFileExists && workspaceWritable;
+  if (updateWorkspace) {
     workspaceLayer.layout = snapshot;
   }
   rebuildEffective();
   persistUserLayer(userLayer);
-  if (workspaceState.root !== null) scheduleWorkspaceSave();
+  if (updateWorkspace) scheduleWorkspaceSave();
 }
 
 export function workspaceConfigPath(root: string): string {

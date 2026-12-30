@@ -23,6 +23,7 @@ export {
   gitStatus,
   importMedia,
   indexFolder,
+  moveFolder,
   moveNote,
   openNote,
   pushChanges,

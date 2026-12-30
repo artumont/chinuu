@@ -59,13 +59,13 @@ pub fn trash_folder(folder: &Folder) -> Result<(), ChinuuFileIoError> {
 }
 
 pub fn copy_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
-    let dest = destination_path(file, dest_dir.as_ref())?;
+    let dest = destination_path(&file.path, dest_dir.as_ref())?;
     copy_to_new(&file.path, &dest)?;
     new_file(&dest)
 }
 
 pub fn move_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, ChinuuFileIoError> {
-    let dest = destination_path(file, dest_dir.as_ref())?;
+    let dest = destination_path(&file.path, dest_dir.as_ref())?;
     ensure_absent(&dest)?;
 
     match fs::rename(&file.path, &dest) {
@@ -85,9 +85,40 @@ pub fn move_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, Chinuu
     }
 }
 
-fn destination_path(file: &File, dest_dir: &Path) -> Result<PathBuf, ChinuuFileIoError> {
-    let name = file.path.file_name().ok_or_else(|| {
-        ChinuuFileIoError::FailedPathConversion(file.path.to_string_lossy().into_owned())
+pub fn move_folder(folder: &Folder, dest_dir: impl AsRef<Path>) -> Result<Folder, ChinuuFileIoError> {
+    let dest_dir_path = dest_dir.as_ref();
+    let dest_dir = fs::canonicalize(dest_dir_path)
+        .map_err(|err| ChinuuFileIoError::io(dest_dir_path, err))?;
+    if !dest_dir.is_dir() {
+        return Err(ChinuuFileIoError::NotADirectory(dest_dir));
+    }
+    if dest_dir == folder.path || dest_dir.starts_with(&folder.path) {
+        return Err(ChinuuFileIoError::InvalidMove {
+            source: folder.path.clone(),
+            destination: dest_dir,
+        });
+    }
+    let dest = destination_path(&folder.path, &dest_dir)?;
+    if dest == folder.path {
+        return Err(ChinuuFileIoError::InvalidMove {
+            source: folder.path.clone(),
+            destination: dest,
+        });
+    }
+    ensure_absent(&dest)?;
+
+    match fs::rename(&folder.path, &dest) {
+        Ok(()) => new_folder(&dest),
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            Err(ChinuuFileIoError::io(&folder.path, err))
+        }
+        Err(err) => Err(ChinuuFileIoError::io(&dest, err)),
+    }
+}
+
+fn destination_path(source: &Path, dest_dir: &Path) -> Result<PathBuf, ChinuuFileIoError> {
+    let name = source.file_name().ok_or_else(|| {
+        ChinuuFileIoError::FailedPathConversion(source.to_string_lossy().into_owned())
     })?;
     Ok(dest_dir.join(name))
 }
@@ -421,5 +452,68 @@ mod tests {
         let err = move_file(&file, &dst).unwrap_err();
         assert!(matches!(err, ChinuuFileIoError::Io { .. }));
         assert!(file.path.exists());
+    }
+
+    #[test]
+    fn move_folder_moves_directory_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+
+        let folder = create_folder(&src, "notes".into()).unwrap();
+        let note = create_file(&folder.path, "note.md".into()).unwrap();
+        let renamed = rename_file(&note, "renamed.md".into()).unwrap();
+        assert_eq!(renamed.name, "renamed.md");
+
+        let moved = move_folder(&folder, &dst).unwrap();
+
+        assert!(!folder.path.exists());
+        assert_eq!(moved.path, fs::canonicalize(dst.join("notes")).unwrap());
+        assert!(moved.path.join("renamed.md").exists());
+    }
+
+    #[test]
+    fn move_folder_rejects_itself_descendants_and_same_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let folder_path = root.join("notes");
+        let child_path = folder_path.join("daily");
+        fs::create_dir_all(&child_path).unwrap();
+        let folder = new_folder(&folder_path).unwrap();
+
+        let self_err = move_folder(&folder, &folder_path).unwrap_err();
+        assert!(matches!(
+            self_err,
+            ChinuuFileIoError::InvalidMove { .. }
+        ));
+        let child_err = move_folder(&folder, &child_path).unwrap_err();
+        assert!(matches!(
+            child_err,
+            ChinuuFileIoError::InvalidMove { .. }
+        ));
+        let parent_err = move_folder(&folder, &root).unwrap_err();
+        assert!(matches!(
+            parent_err,
+            ChinuuFileIoError::InvalidMove { .. }
+        ));
+        assert!(folder.path.exists());
+    }
+
+    #[test]
+    fn move_folder_rejects_existing_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+
+        let folder = create_folder(&src, "notes".into()).unwrap();
+        create_folder(&dst, "notes".into()).unwrap();
+
+        let err = move_folder(&folder, &dst).unwrap_err();
+        assert!(matches!(err, ChinuuFileIoError::Io { .. }));
+        assert!(folder.path.exists());
     }
 }

@@ -25,8 +25,6 @@
     onDiscardAll,
     onCommit,
     onPush,
-    onNewNote,
-    onStartRename,
     onCopy,
     onCreateFile,
     onCreateFolder,
@@ -34,6 +32,7 @@
     onTrash,
     onDeletePermanently,
     onPaste,
+    onMove,
     onTreeError,
     onConfirmDiscard,
     onConfirmDiscardAll,
@@ -59,8 +58,6 @@
     onDiscardAll: (paths: string[]) => void | Promise<void>;
     onCommit: (message: string) => Promise<boolean>;
     onPush: () => Promise<string | null>;
-    onNewNote: (dir: string) => void | Promise<void>;
-    onStartRename: (path: string) => void | Promise<void>;
     onCopy: (text: string, label: string) => void;
     onCreateFile: (dir: string, name: string) => Promise<string | null>;
     onCreateFolder: (dir: string, name: string) => Promise<string | null>;
@@ -74,6 +71,11 @@
     onPaste: (
       mode: "copy" | "cut",
       sourcePath: string,
+      destDir: string,
+    ) => Promise<string | null>;
+    onMove: (
+      sourcePath: string,
+      isFolder: boolean,
       destDir: string,
     ) => Promise<string | null>;
     onTreeError: (message: string) => void;
@@ -112,6 +114,7 @@
           onTrash,
           onDeletePermanently,
           onPaste,
+          onMove,
           onError: onTreeError,
           onRefresh,
         };
@@ -140,11 +143,13 @@
           active: activePanelId === "manager",
           onOpenFile,
           onConfigureMetadata,
-          onNewNote,
-          onStartRename,
+          onCreateFile,
+          onCreateFolder,
+          onRename,
           onCopy,
           onTrash,
           onDeletePermanently,
+          onMove,
           onRefresh,
           onError: onTreeError,
         };
