@@ -33,12 +33,13 @@ Editor view with Manager sidebar, live Markdown preview, inline image embed, and
 
 - Start dashboard with quick actions and persistent recent folders.
 - Opens any folder without converting it into a vault.
-- Gitignore-aware file tree that skips hidden files and symlinks.
+- Gitignore-aware file tree that skips hidden files and symlinks. The Files panel supports keyboard navigation, `?` for its keybindings help overlay, `.` to set the tree root to a hovered folder, and `Backspace` to move the tree root up one level.
 - Manager panel with notes, shortcuts, recent files, tags, properties, and folder tree.
 - Git status, staging, discard, commit, and push panel. Repository state uses `git2`; pushes use the system `git` CLI.
 - Resizable left and right panel zones with persisted layout state.
 - User settings stored in `localStorage` and workspace overrides stored in `.chinuu-workspace`.
 - Settings open as an editor tab, covering appearance, editor, keybindings, files, layout, and plugins.
+- Pending key chords show a which-key overlay with the available next keys, commands, and descriptions.
 
 ### Images
 

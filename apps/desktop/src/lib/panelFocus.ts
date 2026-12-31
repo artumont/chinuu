@@ -1,14 +1,36 @@
 import { onDestroy, onMount } from "svelte";
+import type { WhichKeyOption } from "./keybindingOverlay";
 
 const PANEL_FOCUS_PREFIX_MS = 1000;
+
+export const PANEL_FOCUS_PREFIX = "<C-w>";
+
+/** Keys accepted after Ctrl+W in normal/visual mode and in shell panels. */
+export const PANEL_FOCUS_OPTIONS: readonly WhichKeyOption[] = [
+  {
+    key: "h",
+    command: "Focus panel left",
+    description: "Focus the panel or editor to the left",
+  },
+  {
+    key: "l",
+    command: "Focus panel right",
+    description: "Focus the panel or editor to the right",
+  },
+  {
+    key: "w",
+    command: "Cycle panel focus",
+    description: "Move focus to the next panel or editor",
+  },
+];
 
 export interface PanelFocusCallbacks {
   /** True while a modal surface owns the keyboard (context menu, palette). */
   isBlocked: () => boolean;
   /** True while vim insert/replace owns Ctrl+W as a text-editing command. */
   isEditorTyping: () => boolean;
-  /** Reset single-key most-recent-panel state when the chord starts. */
-  onPrefixStart: () => void;
+  /** Called when the Ctrl+W prefix arms (true) or clears (false). */
+  onPrefixChange: (armed: boolean) => void;
   focusLeft: () => void;
   focusRight: () => void;
   focusEditor: () => void;
@@ -63,7 +85,9 @@ export function installPanelFocus(
       clearTimeout(timer);
       timer = null;
     }
+    const wasArmed = armed;
     armed = false;
+    if (wasArmed) callbacks.onPrefixChange(false);
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -73,11 +97,12 @@ export function installPanelFocus(
       if (isTextEntryTarget(event.target, callbacks)) return;
       clearPrefix();
       event.preventDefault();
-      callbacks.onPrefixStart();
+      callbacks.onPrefixChange(true);
       armed = true;
       timer = setTimeout(() => {
         armed = false;
         timer = null;
+        callbacks.onPrefixChange(false);
       }, PANEL_FOCUS_PREFIX_MS);
       return;
     }

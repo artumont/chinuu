@@ -176,6 +176,7 @@
     { keys: "drag", action: "Move entry into a folder" },
     { keys: "y / Y", action: "Yank file name / absolute path" },
     { keys: ".", action: "Set tree root to hovered folder" },
+    { keys: "Backspace", action: "Navigate tree root up one folder" },
     { keys: "R", action: "Refresh folder" },
     { keys: "z / Z", action: "Collapse / expand all folders" },
     { keys: "?", action: "Show this help" },
@@ -226,15 +227,33 @@
     viewRootPath = null;
   });
 
+  $effect(() => {
+    if (viewRootPath !== null && findFolderTree(node, viewRootPath) === null) {
+      viewRootPath = null;
+    }
+  });
+
   let lastViewRootPath: string | null = null;
   $effect(() => {
     const rootPath = activeRoot.folder.path;
-    if (rootPath === lastViewRootPath) return;
-    lastViewRootPath = rootPath;
-    selectionIndex = 0;
-    editing = null;
-    pendingSelectPath = null;
-    hoveredPath = null;
+    const rootChanged = rootPath !== lastViewRootPath;
+    if (rootChanged) {
+      lastViewRootPath = rootPath;
+      hoveredPath = null;
+    }
+    const target = pendingSelectPath;
+    if (target !== null) {
+      const index = rows.findIndex((row) => row.path === target);
+      if (index >= 0) {
+        selectionIndex = index;
+        pendingSelectPath = null;
+        container?.focus();
+        return;
+      }
+      if (!rootChanged) return;
+      pendingSelectPath = null;
+    }
+    if (rootChanged) selectionIndex = 0;
   });
 
   $effect(() => {
@@ -242,16 +261,6 @@
     if (selectionIndex > maxIndex) {
       selectionIndex = maxIndex;
     }
-  });
-
-  $effect(() => {
-    const target = pendingSelectPath;
-    if (target === null) return;
-    const index = rows.findIndex((row) => row.path === target);
-    if (index === -1) return;
-    selectionIndex = index;
-    pendingSelectPath = null;
-    container?.focus();
   });
 
   function formatSize(bytes: number): string {
@@ -300,20 +309,25 @@
   }
 
   function setAllExpanded(value: boolean) {
-    const next: Record<string, boolean> = {};
-    if (value) {
-      for (const path of collectFolderPaths(node)) next[path] = true;
+    const next: Record<string, boolean> = { ...expanded };
+    const paths = collectFolderPaths(activeRoot);
+    if (activeRoot.folder.path !== node.folder.path) {
+      paths.push(activeRoot.folder.path);
+    }
+    for (const path of paths) {
+      if (value) next[path] = true;
+      else delete next[path];
     }
     expanded = next;
     persistExpandedFolders(node.folder.path, expanded, node);
   }
 
   function expandFolder(path: string) {
-    if (path === node.folder.path) return;
+    if (path === activeRoot.folder.path) return;
     function visit(current: FolderTree, ancestors: string[]): boolean {
       if (current.folder.path === path) {
         for (const ancestor of ancestors) {
-          if (ancestor !== node.folder.path) expanded[ancestor] = true;
+          if (ancestor !== activeRoot.folder.path) expanded[ancestor] = true;
         }
         expanded[path] = true;
         return true;
@@ -323,7 +337,7 @@
       }
       return false;
     }
-    if (!visit(node, [])) return;
+    if (!visit(activeRoot, [])) return;
     persistExpandedFolders(node.folder.path, expanded, node);
   }
 
@@ -386,10 +400,7 @@
   }
 
   function creationDir(): string {
-    const hovered = hoveredPath
-      ? rows.find((row) => row.path === hoveredPath)
-      : undefined;
-    const row = hovered ?? selectedRow();
+    const row = selectedRow();
     if (!row) return activeRoot.folder.path;
     return row.kind === "folder" ? row.path : row.parentPath;
   }
@@ -407,7 +418,19 @@
       ? rows.find((item) => item.path === hoveredPath)
       : undefined;
     if (!row || row.kind !== "folder") return;
+    pendingSelectPath = null;
     viewRootPath = row.path;
+  }
+
+  function navigateUp() {
+    if (viewRootPath === null) return;
+    const currentRootPath = activeRoot.folder.path;
+    if (currentRootPath === node.folder.path) return;
+    const entry = findTreeEntry(currentRootPath);
+    const parentPath = entry?.parentPath;
+    if (!parentPath || parentPath === currentRootPath) return;
+    pendingSelectPath = currentRootPath;
+    viewRootPath = parentPath === node.folder.path ? null : parentPath;
   }
 
   function openCreate(forceFolder: boolean) {
@@ -574,6 +597,7 @@
       key === "y" ||
       key === "Y" ||
       key === "." ||
+      key === "Backspace" ||
       key === "R" ||
       key === "z" ||
       key === "Z" ||
@@ -613,6 +637,9 @@
         return true;
       case ".":
         setRootToHovered();
+        return true;
+      case "Backspace":
+        navigateUp();
         return true;
       case "R":
         void onRefresh();
@@ -718,6 +745,44 @@
   function selectRow(row: TreeRow) {
     const index = rows.findIndex((item) => item.path === row.path);
     if (index >= 0) selectionIndex = index;
+  }
+
+  function handleTreeContextMenu(event: MouseEvent) {
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest(
+        ".tree-row, .tree-name-editor, .tree-help-overlay, input, textarea, select, [contenteditable='true']",
+      )
+    ) {
+      return;
+    }
+    const dir = activeRoot.folder.path;
+    openContextMenu(event, [
+      {
+        id: "new-note-here",
+        label: "New note",
+        icon: "new-file",
+        run: () => openCreateIn(dir, false),
+      },
+      {
+        id: "new-folder-here",
+        label: "New folder",
+        icon: "new-folder",
+        run: () => openCreateIn(dir, true),
+      },
+      {
+        id: "tree-menu-separator",
+        label: "",
+        separator: true,
+      },
+      {
+        id: "refresh",
+        label: "Refresh",
+        icon: "refresh",
+        run: () => onRefresh(),
+      },
+    ]);
   }
 
   function handleRowContextMenu(event: MouseEvent, row: TreeRow) {
@@ -922,6 +987,7 @@
   tabindex="0"
   bind:this={container}
   onpointerleave={() => (hoveredPath = null)}
+  oncontextmenu={handleTreeContextMenu}
 >
   <div
     class="tree-root-header"

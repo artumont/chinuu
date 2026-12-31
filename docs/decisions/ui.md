@@ -26,7 +26,7 @@ flowchart TD
 ## Panels
 
 - **Manager**: notes overview and card browser with shortcuts, recent files, folder notes, tags, and properties. Notes and folders can be dragged onto folder rows, breadcrumbs, and folder sections to move them.
-- **Files**: gitignore-aware file tree. Folders start collapsed, expansion state persists per workspace, and the tree supports keyboard navigation and drag to move entries into folders.
+- **Files**: gitignore-aware file tree. Folders start collapsed, expansion state persists per workspace, and the tree supports keyboard navigation and drag to move entries into folders. Press `?` for the Files keybindings help overlay, `.` to set the tree root to the hovered folder, and `Backspace` to move the tree root up one level (selecting the previous root) until the workspace root.
 - **Git**: working tree and staged changes, commit message input, and commit action.
 
 ## Editor area
@@ -35,6 +35,7 @@ flowchart TD
 - Only one CodeMirror instance exists at a time; switching note tabs swaps document state.
 - Image files open in an image preview tab instead of a note tab.
 - Settings open as a regular tab in the editor area.
+- Pending key chords show a which-key overlay with available next keys, commands, and descriptions for the active mode and focused panel.
 
 ## Icons and themes
 

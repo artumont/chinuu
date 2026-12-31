@@ -163,7 +163,7 @@
     if (
       target instanceof HTMLElement &&
       target.closest(
-        ".file-manager, button, input, textarea, select, a, [contenteditable='true'], .zone-tabs, .zone-resize-handle, .git-commit-form, .git-group-header, .tree-root-header",
+        ".file-manager, .tree-view, button, input, textarea, select, a, [contenteditable='true'], .zone-tabs, .zone-resize-handle, .git-commit-form, .git-group-header",
       )
     ) {
       return;

@@ -50,6 +50,7 @@
     tauriImageResolver,
     type ChinuuTheme,
     type EditorHandle,
+    type EditorPendingKeys,
   } from "@chinuu/editor";
   import { iconClose } from "./icons/ui";
   import { NOTE_ICON_IDS } from "./icons/noteIcons";
@@ -71,12 +72,20 @@
     type ContextMenuItem,
   } from "./lib/contextMenu.svelte.ts";
   import { registerAppCommands } from "./lib/appCommands";
-  import { installPanelFocus, isPanelFocusChord } from "./lib/panelFocus";
+  import {
+    installPanelFocus,
+    isPanelFocusChord,
+    PANEL_FOCUS_OPTIONS,
+    PANEL_FOCUS_PREFIX,
+  } from "./lib/panelFocus";
   import {
     installKeybindingRuntime,
     isKeybindingEngineSuspended,
     type KeybindingRuntimeController,
+    type PendingKeybindingState,
   } from "./lib/keybindingRuntime";
+  import WhichKeyOverlay from "./lib/WhichKeyOverlay.svelte";
+  import type { WhichKeyState } from "./lib/keybindingOverlay";
   import { buildFolderTree, findFileByPath } from "./lib/tree";
   import { treeDragEntry, validateTreeDrop } from "./lib/treeDrag";
   import { resolveNoteImagePath } from "./lib/noteImages";
@@ -108,6 +117,13 @@
 
   const AUTOSAVE_DELAY_MS = 800;
   const SETTINGS_TAB_ID = "__chinuu_settings__";
+  const PANEL_G_OPTIONS = [
+    {
+      key: "g",
+      command: "Go to first item",
+      description: "Select the first item in the focused panel",
+    },
+  ] as const;
 
   interface NoteTab {
     kind: "note";
@@ -167,6 +183,10 @@
   let paletteOpen = $state(false);
   let metadataModalPath = $state<string | null>(null);
   let keybindingRuntime: KeybindingRuntimeController | null = null;
+  let keybindingPending = $state<PendingKeybindingState | null>(null);
+  let editorPending = $state<EditorPendingKeys | null>(null);
+  let panelFocusArmed = $state(false);
+  let pendingG = $state(false);
   let settingsTab = $state<{
     showAppearance: () => void;
     showKeybindings: () => void;
@@ -190,18 +210,39 @@
   let autosaveSuppressed = 0;
   let gitEpoch = 0;
   let lastGitSyncKey: string | null = null;
-  let pendingG = false;
   const panelFocus = installPanelFocus({
     isBlocked: isKeyboardBlocked,
     isEditorTyping: () =>
       editorVimMode === "insert" || editorVimMode === "replace",
-    onPrefixStart: () => {
-      pendingG = false;
+    onPrefixChange: (armed) => {
+      panelFocusArmed = armed;
+      if (armed) pendingG = false;
     },
     focusLeft,
     focusRight,
     focusEditor,
     cyclePanelFocus,
+  });
+  const whichKey = $derived.by((): WhichKeyState | null => {
+    if (paletteOpen || contextMenu.open || metadataModalPath !== null) {
+      return null;
+    }
+    if (panelFocusArmed) {
+      return { prefix: PANEL_FOCUS_PREFIX, options: PANEL_FOCUS_OPTIONS };
+    }
+    if (keybindingPending !== null) {
+      return {
+        prefix: keybindingPending.prefix,
+        options: keybindingPending.options,
+      };
+    }
+    if (editorPending !== null) {
+      return { prefix: editorPending.prefix, options: editorPending.options };
+    }
+    if (pendingG) {
+      return { prefix: "g", options: PANEL_G_OPTIONS };
+    }
+    return null;
   });
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   let unsavedPromptOpen = false;
@@ -272,6 +313,10 @@
       frontmatterIconOptions: NOTE_ICON_IDS,
       vimModeCallback: (mode) => {
         editorVimMode = mode;
+      },
+      vimPendingCallback: (pending) => {
+        editorPending = pending;
+        if (pending !== null) pendingG = false;
       },
       clipboard: {
         readText: readClipboardText,
@@ -454,7 +499,26 @@
     if (!contextMenu.open) return;
     panelFocus.clearPrefix();
     keybindingRuntime?.clearPending();
+    editorPending = null;
     pendingG = false;
+  });
+
+  $effect(() => {
+    if (editorPending === null) return;
+    const timeout = config.keybindings.timeoutMs;
+    const timer = setTimeout(() => {
+      editorPending = null;
+    }, timeout);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!pendingG) return;
+    const timeout = config.keybindings.timeoutMs;
+    const timer = setTimeout(() => {
+      pendingG = false;
+    }, timeout);
+    return () => clearTimeout(timer);
   });
 
   onMount(() => {
@@ -464,7 +528,8 @@
       getEditorMode: () => editorVimMode as KeyMode,
       getScope: keybindingScope,
       isCapturing: isKeybindingEngineSuspended,
-      onPendingChange: () => {
+      onPendingChange: (pending) => {
+        keybindingPending = pending;
         pendingG = false;
       },
       onError: (error) => {
@@ -1673,6 +1738,7 @@
     if (paletteOpen) return;
     panelFocus.clearPrefix();
     keybindingRuntime?.clearPending();
+    editorPending = null;
     pendingG = false;
     paletteOpen = true;
   }
@@ -1956,6 +2022,7 @@
     const zone = layout.zoneForPanel(panelId);
     if (!zone) return;
     pendingG = false;
+    editorPending = null;
     layout.setActivePanel(zone.id, panelId);
     focusedPanelId = panelId;
     await tick();
@@ -1988,6 +2055,7 @@
     const panelId = zone?.activePanelId ?? null;
     if (panelId === null) return;
     pendingG = false;
+    editorPending = null;
     focusedPanelId = panelId;
   }
 
@@ -2496,6 +2564,7 @@
   function handlePointerDown(event: PointerEvent) {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+    editorPending = null;
     if (paletteOpen) {
       if (!target.closest(".command-palette")) closeCommandPalette();
       return;
@@ -2886,3 +2955,5 @@
 {/if}
 
 <ContextMenu />
+
+<WhichKeyOverlay pending={whichKey} />
