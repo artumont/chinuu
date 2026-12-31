@@ -23,6 +23,7 @@
     gitStatus,
     importMedia,
     indexFolder,
+    moveFolder,
     moveNote,
     NOTE_COLORS,
     openDevtools,
@@ -77,6 +78,7 @@
     type KeybindingRuntimeController,
   } from "./lib/keybindingRuntime";
   import { buildFolderTree, findFileByPath } from "./lib/tree";
+  import { treeDragEntry, validateTreeDrop } from "./lib/treeDrag";
   import { resolveNoteImagePath } from "./lib/noteImages";
   import {
     decodeMarkdownPath,
@@ -1084,13 +1086,47 @@
     });
   }
 
-  function handleTreeError(message: string) {
-    errorMessage = message;
+  async function moveTreeEntry(
+    sourcePath: string,
+    isFolder: boolean,
+    destDir: string,
+  ): Promise<string | null> {
+    if (!fsIndex) return null;
+    if (refuseWorkspaceRoot(sourcePath)) return null;
+    const root = fsIndex.rootPath;
+    const validation = validateTreeDrop(
+      treeDragEntry(sourcePath, isFolder),
+      destDir,
+      root,
+    );
+    if (!validation.ok) {
+      if (validation.reason !== "same-parent") {
+        errorMessage = validation.message;
+      }
+      return null;
+    }
+    const workspace = workspaceEpoch;
+    captureActiveEditorState();
+    return withAutosavePaused(async () => {
+      try {
+        const moved = isFolder
+          ? await moveFolder(sourcePath, destDir)
+          : await moveNote(sourcePath, destDir);
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = null;
+        repointOpenTabs(sourcePath, moved.path);
+        if (!(await refreshTreeAfterMutation(root, workspace))) return null;
+        return moved.path;
+      } catch (error) {
+        if (!isCurrentWorkspace(root, workspace)) return null;
+        errorMessage = formatError(error);
+        return null;
+      }
+    });
   }
 
-  async function handleCreateNote(dir: string) {
-    if (!fsIndex) return;
-    await startTreeNewNote(dir);
+  function handleTreeError(message: string) {
+    errorMessage = message;
   }
 
   async function openFolderDialog() {
@@ -2093,12 +2129,6 @@
     else handle?.startNewNote?.();
   }
 
-  async function startTreeRename(path: string) {
-    if (!folderTree) return;
-    await focusExistingPanel("files");
-    layout.getPanelHandle("files")?.startRename?.(path);
-  }
-
   async function showTreeKeybindings() {
     if (!folderTree) return;
     await focusExistingPanel("files");
@@ -2676,8 +2706,6 @@
         onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
         onPush={handleGitPush}
-        onNewNote={handleCreateNote}
-        onStartRename={startTreeRename}
         onCopy={copyToClipboard}
         onCreateFile={createTreeFile}
         onCreateFolder={createTreeFolder}
@@ -2685,6 +2713,7 @@
         onTrash={trashTreeEntry}
         onDeletePermanently={deleteTreeEntryPermanently}
         onPaste={pasteTreeEntry}
+        onMove={moveTreeEntry}
         onTreeError={handleTreeError}
         onConfirmDiscard={confirmDiscard}
         onConfirmDiscardAll={confirmDiscardAll}
@@ -2822,8 +2851,6 @@
         onDiscardAll={handleGitDiscardAll}
         onCommit={handleGitCommit}
         onPush={handleGitPush}
-        onNewNote={handleCreateNote}
-        onStartRename={startTreeRename}
         onCopy={copyToClipboard}
         onCreateFile={createTreeFile}
         onCreateFolder={createTreeFolder}
@@ -2831,6 +2858,7 @@
         onTrash={trashTreeEntry}
         onDeletePermanently={deleteTreeEntryPermanently}
         onPaste={pasteTreeEntry}
+        onMove={moveTreeEntry}
         onTreeError={handleTreeError}
         onConfirmDiscard={confirmDiscard}
         onConfirmDiscardAll={confirmDiscardAll}

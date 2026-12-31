@@ -87,6 +87,11 @@ export const iconNewFile = glyph(
   '<path d="M4 2.5h5l3 3v8H4z" />' + '<path d="M9 2.5v3h3M8 7.5v3M6.5 9h3" />',
 );
 
+export const iconNewFolder = glyph(
+  '<path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1z" />' +
+    '<path d="M8 7v4M6 9h4" />',
+);
+
 export const iconSave = glyph(
   '<path d="M3 2.5h8l2 2v9H3z" />' +
     '<path d="M5.5 2.5v3.5h4V2.5M5 13.5v-4h6v4" />',
@@ -178,6 +183,7 @@ export const UI_ICONS: Record<string, Snippet> = {
   layout: iconLayout,
   "file-text": iconFileText,
   "new-file": iconNewFile,
+  "new-folder": iconNewFolder,
   save: iconSave,
   edit: iconEdit,
   copy: iconCopy,

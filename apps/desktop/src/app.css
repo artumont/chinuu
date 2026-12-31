@@ -2120,6 +2120,24 @@ html.resizing-column * {
   border-color: var(--border);
 }
 
+.fm-name-editor {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.fm-name-editor-label {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .fm-search-row {
   display: flex;
   align-items: center;
@@ -3088,4 +3106,36 @@ html.resizing-column * {
     2px 9px;
   background-position: center, center;
   background-repeat: no-repeat;
+}
+
+.tree-row.dragging,
+.fm-row.dragging,
+.fm-folder-row.dragging,
+.fm-card.dragging {
+  opacity: 0.55;
+}
+
+.tree-row.drop-target,
+.tree-root-header.drop-target,
+.fm-row.drop-target,
+.fm-folder-row.drop-target,
+.fm-breadcrumb.drop-target,
+.fm-browse-section-heading.drop-target {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tree-row.drop-invalid,
+.tree-root-header.drop-invalid,
+.fm-row.drop-invalid,
+.fm-folder-row.drop-invalid,
+.fm-breadcrumb.drop-invalid,
+.fm-browse-section-heading.drop-invalid {
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.fm-folder-row.drop-target .fm-folder-row-main,
+.fm-folder-row.drop-invalid .fm-folder-row-main {
+  background: transparent;
 }

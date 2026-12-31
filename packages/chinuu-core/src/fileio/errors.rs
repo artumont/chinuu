@@ -37,6 +37,13 @@ pub enum ChinuuFileIoError {
     #[error("path conversion failed: {0}")]
     FailedPathConversion(String),
 
+    /// A folder would be moved into itself or one of its descendants.
+    #[error("cannot move `{}` into `{}`", .source_path.display(), .destination.display())]
+    InvalidMove {
+        source_path: PathBuf,
+        destination: PathBuf,
+    },
+
     /// A node id was not found.
     #[error("node id does not exist: {0}")]
     NodeIdDoesNotExist(String),
@@ -59,6 +66,7 @@ impl ChinuuFileIoError {
             ChinuuFileIoError::NotAFile(_) => "not-a-file",
             ChinuuFileIoError::InvalidIgnorePattern(_) => "invalid-ignore-pattern",
             ChinuuFileIoError::FailedPathConversion(_) => "failed-path-conversion",
+            ChinuuFileIoError::InvalidMove { .. } => "invalid-move",
             ChinuuFileIoError::NodeIdDoesNotExist(_) => "node-id-does-not-exist",
             ChinuuFileIoError::StripPrefixError { .. } => "strip-prefix-error",
         }

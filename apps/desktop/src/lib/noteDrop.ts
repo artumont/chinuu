@@ -101,6 +101,19 @@ export function relativePathBetween(
   return [...upward, ...target.segments.slice(common)].join("/");
 }
 
+/** Whether two paths point to the same location. */
+export function samePath(left: string, right: string): boolean {
+  const first = pathParts(left);
+  const second = pathParts(right);
+  return (
+    sameRoot(first, second) &&
+    first.segments.length === second.segments.length &&
+    first.segments.every((segment, index) =>
+      sameSegment(segment, second.segments[index], first.windows),
+    )
+  );
+}
+
 /** Whether `targetPath` is strictly inside `rootDir`. */
 export function isPathInside(rootDir: string, targetPath: string): boolean {
   const root = pathParts(rootDir);

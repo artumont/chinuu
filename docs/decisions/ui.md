@@ -25,8 +25,8 @@ flowchart TD
 
 ## Panels
 
-- **Manager**: notes overview and card browser with shortcuts, recent files, folder notes, tags, and properties.
-- **Files**: gitignore-aware file tree. Folders start collapsed, expansion state persists per workspace, and the tree supports keyboard navigation.
+- **Manager**: notes overview and card browser with shortcuts, recent files, folder notes, tags, and properties. Notes and folders can be dragged onto folder rows, breadcrumbs, and folder sections to move them.
+- **Files**: gitignore-aware file tree. Folders start collapsed, expansion state persists per workspace, and the tree supports keyboard navigation and drag to move entries into folders.
 - **Git**: working tree and staged changes, commit message input, and commit action.
 
 ## Editor area

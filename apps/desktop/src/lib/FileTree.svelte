@@ -5,12 +5,20 @@
   import { openContextMenu } from "./contextMenu.svelte.ts";
   import TreeNameInput from "./TreeNameInput.svelte";
   import {
+    encodeTreeDrag,
+    parseTreeDrag,
+    TREE_DRAG_MIME,
+    treeDragEntry,
+    validateTreeDrop,
+  } from "./treeDrag";
+  import { treeDrag } from "./treeDrag.svelte.ts";
+  import {
     iconChevronDown,
     iconChevronRight,
     iconFolder,
     iconFolderOpen,
   } from "../icons/ui";
-  import type { FolderTree } from "./tree";
+  import { isSingleNormalName, type FolderTree } from "./tree";
 
   const EXPANDED_STORAGE_PREFIX = "chinuu.expandedFolders:";
 
@@ -69,18 +77,6 @@
     }
   }
 
-  function isSingleNormalName(name: string): boolean {
-    if (name.length === 0 || name === "." || name === "..") return false;
-    if (name.includes("/") || name.includes("\\") || name.includes("\0")) {
-      return false;
-    }
-    for (let index = 0; index < name.length; index += 1) {
-      const code = name.charCodeAt(index);
-      if (code < 0x20 || code === 0x7f) return false;
-    }
-    return true;
-  }
-
   function isSameOrWithin(path: string, target: string): boolean {
     return (
       path === target ||
@@ -100,6 +96,7 @@
     onTrash,
     onDeletePermanently,
     onPaste,
+    onMove,
     onError,
     onRefresh,
   }: {
@@ -119,6 +116,11 @@
     onPaste: (
       mode: "copy" | "cut",
       sourcePath: string,
+      destDir: string,
+    ) => Promise<string | null>;
+    onMove: (
+      sourcePath: string,
+      isFolder: boolean,
       destDir: string,
     ) => Promise<string | null>;
     onError: (message: string) => void;
@@ -171,6 +173,7 @@
     { keys: "D", action: "Delete selected entry permanently" },
     { keys: "c / x", action: "Mark file to copy / cut" },
     { keys: "p", action: "Paste into selected folder or file parent" },
+    { keys: "drag", action: "Move entry into a folder" },
     { keys: "y / Y", action: "Yank file name / absolute path" },
     { keys: ".", action: "Set tree root to hovered folder" },
     { keys: "R", action: "Refresh folder" },
@@ -189,6 +192,8 @@
   let pendingSelectPath = $state<string | null>(null);
   let hoveredPath = $state<string | null>(null);
   let viewRootPath = $state<string | null>(null);
+  let dragOverPath = $state<string | null>(null);
+  let dragOverValid = $state(true);
 
   function findFolderTree(
     current: FolderTree,
@@ -833,6 +838,72 @@
     ]);
   }
 
+  function clearDropTarget() {
+    dragOverPath = null;
+    dragOverValid = true;
+  }
+
+  function startRowDrag(event: DragEvent, row: TreeRow) {
+    const entry = treeDragEntry(row.path, row.kind === "folder", row.name);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(TREE_DRAG_MIME, encodeTreeDrag(entry));
+    }
+    treeDrag.start(entry);
+  }
+
+  function endRowDrag() {
+    treeDrag.end();
+    clearDropTarget();
+  }
+
+  function handleFolderDragOver(event: DragEvent, destDir: string) {
+    const entry = treeDrag.entry;
+    if (!entry) return;
+    const validation = validateTreeDrop(entry, destDir, node.folder.path);
+    if (!validation.ok && validation.reason === "same-parent") {
+      if (dragOverPath === destDir) clearDropTarget();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = validation.ok ? "move" : "none";
+    }
+    dragOverPath = destDir;
+    dragOverValid = validation.ok;
+  }
+
+  function handleFolderDragLeave(event: DragEvent, destDir: string) {
+    const current = event.currentTarget;
+    if (current instanceof HTMLElement) {
+      const related = event.relatedTarget;
+      if (related instanceof Node && current.contains(related)) return;
+    }
+    if (dragOverPath === destDir) clearDropTarget();
+  }
+
+  async function handleFolderDrop(event: DragEvent, destDir: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    const entry =
+      treeDrag.entry ??
+      parseTreeDrag(event.dataTransfer?.getData(TREE_DRAG_MIME));
+    treeDrag.end();
+    clearDropTarget();
+    if (!entry) return;
+    const validation = validateTreeDrop(entry, destDir, node.folder.path);
+    if (!validation.ok) {
+      if (validation.reason !== "same-parent") onError(validation.message);
+      return;
+    }
+    const root = node.folder.path;
+    const movedPath = await onMove(entry.path, entry.isFolder, destDir);
+    if (node.folder.path !== root || !movedPath) return;
+    expandFolder(destDir);
+    pendingSelectPath = movedPath;
+  }
+
   function handleRowClick(index: number, row: TreeRow) {
     select(index);
     if (row.kind === "folder") {
@@ -852,7 +923,19 @@
   bind:this={container}
   onpointerleave={() => (hoveredPath = null)}
 >
-  <div class="tree-root-header" title={activeRoot.folder.path}>
+  <div
+    class="tree-root-header"
+    class:drop-target={dragOverPath === activeRoot.folder.path && dragOverValid}
+    class:drop-invalid={dragOverPath === activeRoot.folder.path &&
+      !dragOverValid}
+    role="group"
+    aria-label={`Root folder ${activeRoot.folder.name}`}
+    title={activeRoot.folder.path}
+    ondragover={(event) => handleFolderDragOver(event, activeRoot.folder.path)}
+    ondragleave={(event) =>
+      handleFolderDragLeave(event, activeRoot.folder.path)}
+    ondrop={(event) => void handleFolderDrop(event, activeRoot.folder.path)}
+  >
     <span class="tree-icon" aria-hidden="true">
       {@render iconFolderOpen()}
     </span>
@@ -905,11 +988,30 @@
       tabindex="-1"
       class="tree-row"
       class:selected={index === selectionIndex}
+      class:dragging={treeDrag.entry?.path === row.path}
+      class:drop-target={row.kind === "folder" &&
+        dragOverPath === row.path &&
+        dragOverValid}
+      class:drop-invalid={row.kind === "folder" &&
+        dragOverPath === row.path &&
+        !dragOverValid}
       aria-selected={index === selectionIndex}
       aria-expanded={row.kind === "folder" ? row.expanded : undefined}
+      draggable="true"
       onclick={() => handleRowClick(index, row)}
       oncontextmenu={(event) => handleRowContextMenu(event, row)}
       onpointerenter={() => (hoveredPath = row.path)}
+      ondragstart={(event) => startRowDrag(event, row)}
+      ondragend={endRowDrag}
+      ondragover={row.kind === "folder"
+        ? (event) => handleFolderDragOver(event, row.path)
+        : undefined}
+      ondragleave={row.kind === "folder"
+        ? (event) => handleFolderDragLeave(event, row.path)
+        : undefined}
+      ondrop={row.kind === "folder"
+        ? (event) => void handleFolderDrop(event, row.path)
+        : undefined}
     >
       <span
         class="tree-indent"

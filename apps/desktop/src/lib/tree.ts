@@ -6,6 +6,18 @@ export interface FolderTree {
   files: ChinuuFile[];
 }
 
+export function isSingleNormalName(name: string): boolean {
+  if (name.length === 0 || name === "." || name === "..") return false;
+  if (name.includes("/") || name.includes("\\") || name.includes("\0")) {
+    return false;
+  }
+  for (let index = 0; index < name.length; index += 1) {
+    const code = name.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
 function byName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name);
 }

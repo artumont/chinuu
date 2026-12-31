@@ -15,6 +15,7 @@ pub fn run() {
             commands::create_note,
             commands::delete_note,
             commands::move_note,
+            commands::move_folder,
             commands::copy_note,
             commands::rename_note,
             commands::create_folder,

@@ -4,6 +4,7 @@
   import { openNote, type ChinuuFile } from "@chinuu/api";
   import FileIcon from "../icons/FileIcon.svelte";
   import NoteIcon from "../icons/NoteIcon.svelte";
+  import TreeNameInput from "./TreeNameInput.svelte";
   import {
     iconArrowLeft,
     iconChevronDown,
@@ -12,6 +13,8 @@
     iconFolder,
     iconFolderOpen,
     iconLayout,
+    iconNewFile,
+    iconNewFolder,
     iconPin,
     iconProperties,
     iconRefresh,
@@ -34,7 +37,15 @@
     recordRecentNote,
     saveExpandedFolders,
   } from "./fileManagerPrefs";
-  import type { FolderTree } from "./tree";
+  import {
+    encodeTreeDrag,
+    parseTreeDrag,
+    TREE_DRAG_MIME,
+    treeDragEntry,
+    validateTreeDrop,
+  } from "./treeDrag";
+  import { treeDrag } from "./treeDrag.svelte.ts";
+  import { isSingleNormalName, type FolderTree } from "./tree";
 
   const {
     node,
@@ -42,11 +53,13 @@
     active = true,
     onOpenFile,
     onConfigureMetadata,
-    onNewNote,
-    onStartRename,
+    onCreateFile,
+    onCreateFolder,
+    onRename,
     onCopy,
     onTrash,
     onDeletePermanently,
+    onMove,
     onRefresh,
     onError,
   }: {
@@ -55,11 +68,21 @@
     active?: boolean;
     onOpenFile: (file: ChinuuFile) => void;
     onConfigureMetadata: (path: string) => void;
-    onNewNote: (dir: string) => void | Promise<void>;
-    onStartRename: (path: string) => void | Promise<void>;
+    onCreateFile: (dir: string, name: string) => Promise<string | null>;
+    onCreateFolder: (dir: string, name: string) => Promise<string | null>;
+    onRename: (
+      path: string,
+      isFolder: boolean,
+      newName: string,
+    ) => Promise<string | null>;
     onCopy: (text: string, label: string) => void;
     onTrash: (path: string, isFolder: boolean) => Promise<boolean>;
     onDeletePermanently: (path: string, isFolder: boolean) => Promise<boolean>;
+    onMove: (
+      sourcePath: string,
+      isFolder: boolean,
+      destDir: string,
+    ) => Promise<string | null>;
     onRefresh: () => void | Promise<void>;
     onError: (message: string) => void;
   } = $props();
@@ -67,6 +90,16 @@
   type ToggleSection = "shortcuts" | "notes" | "tags" | "properties";
   type OverviewSection = ToggleSection | "recent";
   type ViewMode = "overview" | "browse";
+
+  type ManagerEditing =
+    | { kind: "create-note"; dir: string }
+    | { kind: "create-folder"; dir: string }
+    | {
+        kind: "rename";
+        path: string;
+        isFolder: boolean;
+        initialValue: string;
+      };
 
   type Scope =
     | { kind: "folder"; path: string }
@@ -191,6 +224,7 @@
     { keys: "h", action: "Go back or collapse section" },
     { keys: "/", action: "Focus search" },
     { keys: "p", action: "Pin or unpin selected note" },
+    { keys: "drag", action: "Move a note or folder into a folder" },
     { keys: "R", action: "Refresh workspace" },
     { keys: "?", action: "Toggle this help" },
     { keys: "Esc", action: "Close help, search, or return to overview" },
@@ -216,6 +250,9 @@
   let helpOpen = $state(false);
   let selectionIndex = $state(0);
   let container = $state<HTMLDivElement | null>(null);
+  let editing = $state<ManagerEditing | null>(null);
+  let dragOverPath = $state<string | null>(null);
+  let dragOverValid = $state(true);
 
   let scanEpoch = 0;
   let lastRootPath: string | null = null;
@@ -282,7 +319,6 @@
       for (const child of current.folders) {
         const path = child.folder.path;
         const count = counts.get(path) ?? 0;
-        if (count === 0) continue;
         const isExpanded = expanded[path] === true;
         rows.push({
           id: `overview-folder:${path}`,
@@ -339,6 +375,9 @@
   });
   const currentFolderTree = $derived(
     folderChain[folderChain.length - 1] ?? node,
+  );
+  const currentFolderPath = $derived(
+    scope.kind === "folder" ? currentFolderTree.folder.path : node.folder.path,
   );
   const breadcrumbSegments = $derived(
     folderChain.map((tree, index) => ({
@@ -475,14 +514,12 @@
         const entry = allNoteEntriesByPath.get(file.path);
         if (entry && !entry.pinned) notes.push(entry);
       }
-      if (notes.length > 0) {
-        sections.push({
-          id: `section:${current.folder.path}`,
-          path: current.folder.path,
-          label: folderSectionLabel(current.folder.path),
-          notes,
-        });
-      }
+      sections.push({
+        id: `section:${current.folder.path}`,
+        path: current.folder.path,
+        label: folderSectionLabel(current.folder.path),
+        notes,
+      });
       for (const child of current.folders) collect(child);
     }
     collect(currentFolderTree);
@@ -644,6 +681,15 @@
       default:
         return "";
     }
+  });
+
+  const editingLabel = $derived.by(() => {
+    if (!editing) return "";
+    if (editing.kind === "rename") return `Rename ${editing.initialValue}`;
+    const target = folderSectionLabel(editing.dir);
+    return editing.kind === "create-folder"
+      ? `New folder in ${target}`
+      : `New note in ${target}`;
   });
 
   const emptyMessage = $derived.by(() => {
@@ -825,12 +871,175 @@
     runAction(() => onRefresh(), "Could not refresh workspace");
   }
 
-  function runNewNote(dir: string): void {
-    runAction(() => onNewNote(dir), "Could not create note");
+  function openCreateNote(dir: string): void {
+    editing = { kind: "create-note", dir };
+  }
+
+  function openCreateFolder(dir: string): void {
+    editing = { kind: "create-folder", dir };
+  }
+
+  function openRenameNote(entry: NoteEntry): void {
+    editing = {
+      kind: "rename",
+      path: entry.path,
+      isFolder: false,
+      initialValue: entry.file.name,
+    };
+  }
+
+  function openRenameFolder(path: string): void {
+    if (path === node.folder.path) {
+      onError("Cannot rename the workspace root");
+      return;
+    }
+    const chain = findFolderChain(node, path);
+    const folder = chain?.[chain.length - 1];
+    if (!folder) return;
+    editing = {
+      kind: "rename",
+      path,
+      isFolder: true,
+      initialValue: folder.folder.name,
+    };
+  }
+
+  function closeEditing(): void {
+    editing = null;
+    void tick().then(() => {
+      if (!editing) container?.focus();
+    });
+  }
+
+  function cancelEditing(): void {
+    closeEditing();
+  }
+
+  function expandFolderForCreation(path: string): void {
+    if (path === node.folder.path) return;
+    const chain = findFolderChain(node, path);
+    if (!chain) return;
+    const next = { ...expandedFolders };
+    for (const item of chain) {
+      if (item.folder.path !== node.folder.path) {
+        next[item.folder.path] = true;
+      }
+    }
+    expandedFolders = next;
+    const paths = collectFolderPaths(node).filter(
+      (folderPath) => next[folderPath] === true,
+    );
+    saveExpandedFolders(node.folder.path, paths);
+  }
+
+  async function submitEditing(raw: string): Promise<void> {
+    const current = editing;
+    if (!current) return;
+    const name = raw.trim();
+    if (!isSingleNormalName(name)) {
+      onError("Invalid name: enter a single file or folder name");
+      return;
+    }
+    const root = node.folder.path;
+    if (current.kind === "rename") {
+      if (current.path === root) {
+        onError("Cannot rename the workspace root");
+        return;
+      }
+      const renamed = await onRename(current.path, current.isFolder, name);
+      if (node.folder.path !== root || !renamed) return;
+      closeEditing();
+      return;
+    }
+    const created =
+      current.kind === "create-folder"
+        ? await onCreateFolder(current.dir, name)
+        : await onCreateFile(current.dir, name);
+    if (node.folder.path !== root || !created) return;
+    closeEditing();
+    expandFolderForCreation(current.dir);
+  }
+
+  function clearDropTarget(): void {
+    dragOverPath = null;
+    dragOverValid = true;
+  }
+
+  function startEntryDrag(
+    event: DragEvent,
+    path: string,
+    name: string,
+    isFolder: boolean,
+  ): void {
+    const entry = treeDragEntry(path, isFolder, name);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(TREE_DRAG_MIME, encodeTreeDrag(entry));
+    }
+    treeDrag.start(entry);
+  }
+
+  function endEntryDrag(): void {
+    treeDrag.end();
+    clearDropTarget();
+  }
+
+  function isDropTarget(path: string): boolean {
+    return dragOverPath === path && dragOverValid;
+  }
+
+  function isDropInvalid(path: string): boolean {
+    return dragOverPath === path && !dragOverValid;
+  }
+
+  function handleFolderDragOver(event: DragEvent, destDir: string): void {
+    const entry = treeDrag.entry;
+    if (!entry) return;
+    const validation = validateTreeDrop(entry, destDir, node.folder.path);
+    if (!validation.ok && validation.reason === "same-parent") {
+      if (dragOverPath === destDir) clearDropTarget();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = validation.ok ? "move" : "none";
+    }
+    dragOverPath = destDir;
+    dragOverValid = validation.ok;
+  }
+
+  function handleFolderDragLeave(event: DragEvent, destDir: string): void {
+    const current = event.currentTarget;
+    if (current instanceof HTMLElement) {
+      const related = event.relatedTarget;
+      if (related instanceof Node && current.contains(related)) return;
+    }
+    if (dragOverPath === destDir) clearDropTarget();
+  }
+
+  function handleFolderDrop(event: DragEvent, destDir: string): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const entry =
+      treeDrag.entry ??
+      parseTreeDrag(event.dataTransfer?.getData(TREE_DRAG_MIME));
+    treeDrag.end();
+    clearDropTarget();
+    if (!entry) return;
+    const validation = validateTreeDrop(entry, destDir, node.folder.path);
+    if (!validation.ok) {
+      if (validation.reason !== "same-parent") onError(validation.message);
+      return;
+    }
+    runAction(
+      () => onMove(entry.path, entry.isFolder, destDir),
+      "Could not move item",
+    );
   }
 
   export function startNewNote(): void {
-    runNewNote(node.folder.path);
+    openCreateNote(currentFolderPath);
   }
 
   function togglePinned(path: string): void {
@@ -999,6 +1208,7 @@
   }
 
   function handleNoteContextMenu(event: MouseEvent, entry: NoteEntry): void {
+    event.stopPropagation();
     const pinned = pinnedPaths.has(entry.path);
     openContextMenu(event, [
       {
@@ -1017,7 +1227,7 @@
         id: "rename",
         label: "Rename",
         icon: "edit",
-        run: () => void onStartRename(entry.path),
+        run: () => openRenameNote(entry),
       },
       {
         id: "copy-path",
@@ -1067,6 +1277,7 @@
   }
 
   function handleFolderContextMenu(event: MouseEvent, path: string): void {
+    event.stopPropagation();
     const isRoot = path === node.folder.path;
     const items = [
       {
@@ -1079,7 +1290,13 @@
         id: "new-note-here",
         label: "New note",
         icon: "new-file",
-        run: () => runNewNote(path),
+        run: () => openCreateNote(path),
+      },
+      {
+        id: "new-folder-here",
+        label: "New folder",
+        icon: "new-folder",
+        run: () => openCreateFolder(path),
       },
       ...(isRoot
         ? []
@@ -1088,7 +1305,7 @@
               id: "rename",
               label: "Rename",
               icon: "edit",
-              run: () => void onStartRename(path),
+              run: () => openRenameFolder(path),
             },
           ]),
       {
@@ -1132,13 +1349,32 @@
   }
 
   function handleBackgroundContextMenu(event: MouseEvent): void {
+    if (event.defaultPrevented) return;
     if (
       event.target instanceof HTMLElement &&
       event.target.closest("input, textarea") !== null
     ) {
       return;
     }
+    const dir = currentFolderPath;
     openContextMenu(event, [
+      {
+        id: "new-note-here",
+        label: "New note",
+        icon: "new-file",
+        run: () => openCreateNote(dir),
+      },
+      {
+        id: "new-folder-here",
+        label: "New folder",
+        icon: "new-folder",
+        run: () => openCreateFolder(dir),
+      },
+      {
+        id: "new-separator",
+        label: "",
+        separator: true,
+      },
       {
         id: "refresh",
         label: "Refresh",
@@ -1168,6 +1404,7 @@
     searchReturnView = "overview";
     searchReturnScope = { kind: "folder", path: root };
     helpOpen = false;
+    editing = null;
     selectionIndex = 0;
     lastRecordedRoot = "";
     lastRecordedActive = "";
@@ -1358,6 +1595,10 @@
       }
       return false;
     }
+    if (editing) {
+      if (!event.repeat && event.key === "Escape") cancelEditing();
+      return true;
+    }
     if (helpOpen) {
       if (!event.repeat && (event.key === "Escape" || event.key === "?")) {
         event.preventDefault();
@@ -1445,6 +1686,24 @@
         <button
           type="button"
           class="fm-icon-btn"
+          aria-label="New note"
+          title="New note"
+          onclick={() => openCreateNote(currentFolderPath)}
+        >
+          {@render iconNewFile()}
+        </button>
+        <button
+          type="button"
+          class="fm-icon-btn"
+          aria-label="New folder"
+          title="New folder"
+          onclick={() => openCreateFolder(currentFolderPath)}
+        >
+          {@render iconNewFolder()}
+        </button>
+        <button
+          type="button"
+          class="fm-icon-btn"
           class:active={searchOpen}
           aria-label="Search notes"
           title="Search notes"
@@ -1482,6 +1741,30 @@
       </div>
     {/if}
   </header>
+
+  {#if editing}
+    {@const edit = editing}
+    <div class="fm-name-editor">
+      <span class="fm-name-editor-label">{editingLabel}</span>
+      {#key edit}
+        <TreeNameInput
+          initialValue={edit.kind === "rename" ? edit.initialValue : ""}
+          placeholder={edit.kind === "rename"
+            ? ""
+            : edit.kind === "create-folder"
+              ? "Folder name"
+              : "Note name"}
+          ariaLabel={edit.kind === "rename"
+            ? "Rename"
+            : edit.kind === "create-folder"
+              ? "New folder name"
+              : "New note name"}
+          onSubmit={submitEditing}
+          onCancel={cancelEditing}
+        />
+      {/key}
+    </div>
+  {/if}
 
   <div class="fm-body">
     {#if view === "overview"}
@@ -1556,9 +1839,14 @@
                   type="button"
                   class="fm-row fm-recent-row"
                   class:selected={isSelected(navId)}
+                  class:dragging={treeDrag.entry?.path === entry.path}
                   data-nav-index={navIndex(navId)}
+                  draggable="true"
                   onclick={() => openEntry(entry, navId)}
                   oncontextmenu={(event) => handleNoteContextMenu(event, entry)}
+                  ondragstart={(event) =>
+                    startEntryDrag(event, entry.path, entry.file.name, false)}
+                  ondragend={endEntryDrag}
                 >
                   <span class="fm-row-icon" aria-hidden="true">
                     <FileIcon filePath={entry.file.name} />
@@ -1596,6 +1884,8 @@
               type="button"
               class="fm-row fm-root-row"
               class:selected={isSelected("folder-root")}
+              class:drop-target={isDropTarget(node.folder.path)}
+              class:drop-invalid={isDropInvalid(node.folder.path)}
               data-nav-index={navIndex("folder-root")}
               onclick={() => {
                 selectNavId("folder-root");
@@ -1603,6 +1893,11 @@
               }}
               oncontextmenu={(event) =>
                 handleFolderContextMenu(event, node.folder.path)}
+              ondragover={(event) =>
+                handleFolderDragOver(event, node.folder.path)}
+              ondragleave={(event) =>
+                handleFolderDragLeave(event, node.folder.path)}
+              ondrop={(event) => handleFolderDrop(event, node.folder.path)}
             >
               <span class="fm-row-icon" aria-hidden="true">
                 {@render iconFolderOpen()}
@@ -1618,9 +1913,15 @@
                 class="fm-folder-row"
                 role="group"
                 class:selected={isSelected(navId)}
+                class:dragging={treeDrag.entry?.path === row.path}
+                class:drop-target={isDropTarget(row.path)}
+                class:drop-invalid={isDropInvalid(row.path)}
                 style={`--fm-depth: ${row.depth}`}
                 oncontextmenu={(event) =>
                   handleFolderContextMenu(event, row.path)}
+                ondragover={(event) => handleFolderDragOver(event, row.path)}
+                ondragleave={(event) => handleFolderDragLeave(event, row.path)}
+                ondrop={(event) => handleFolderDrop(event, row.path)}
               >
                 <button
                   type="button"
@@ -1641,10 +1942,14 @@
                   type="button"
                   class="fm-row fm-folder-row-main"
                   data-nav-index={navIndex(navId)}
+                  draggable="true"
                   onclick={() => {
                     selectNavId(navId);
                     navigateTo({ kind: "folder", path: row.path });
                   }}
+                  ondragstart={(event) =>
+                    startEntryDrag(event, row.path, row.name, true)}
+                  ondragend={endEntryDrag}
                 >
                   <span class="fm-row-icon" aria-hidden="true">
                     {#if row.expanded}
@@ -1770,7 +2075,13 @@
               type="button"
               class="fm-breadcrumb"
               class:current={index === breadcrumbSegments.length - 1}
+              class:drop-target={isDropTarget(segment.path)}
+              class:drop-invalid={isDropInvalid(segment.path)}
               onclick={() => navigateTo({ kind: "folder", path: segment.path })}
+              ondragover={(event) => handleFolderDragOver(event, segment.path)}
+              ondragleave={(event) =>
+                handleFolderDragLeave(event, segment.path)}
+              ondrop={(event) => handleFolderDrop(event, segment.path)}
             >
               {segment.name}
             </button>
@@ -1821,7 +2132,18 @@
                 <div class="fm-folder-section">
                   <div
                     class="fm-browse-section-heading fm-folder-section-heading"
+                    class:drop-target={isDropTarget(section.path)}
+                    class:drop-invalid={isDropInvalid(section.path)}
+                    role="heading"
+                    aria-level="3"
                     title={section.label}
+                    oncontextmenu={(event) =>
+                      handleFolderContextMenu(event, section.path)}
+                    ondragover={(event) =>
+                      handleFolderDragOver(event, section.path)}
+                    ondragleave={(event) =>
+                      handleFolderDragLeave(event, section.path)}
+                    ondrop={(event) => handleFolderDrop(event, section.path)}
                   >
                     <span class="fm-browse-heading-icon" aria-hidden="true">
                       {@render iconFolder()}
@@ -1831,11 +2153,15 @@
                       {section.notes.length}
                     </span>
                   </div>
-                  <div class="fm-note-grid">
-                    {#each section.notes as entry (entry.path)}
-                      {@render noteCard(entry, `card:${entry.path}`, false)}
-                    {/each}
-                  </div>
+                  {#if section.notes.length === 0}
+                    <div class="fm-muted-line">No notes in this folder</div>
+                  {:else}
+                    <div class="fm-note-grid">
+                      {#each section.notes as entry (entry.path)}
+                        {@render noteCard(entry, `card:${entry.path}`, false)}
+                      {/each}
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -1920,6 +2246,7 @@
     class={`fm-card fm-pinned-card${entry.color === null ? "" : ` fm-color-${entry.color}`}`}
     class:selected={isSelected(navId)}
     class:active={activeFilePath === entry.path}
+    class:dragging={treeDrag.entry?.path === entry.path}
     aria-label={`Pinned note ${entry.title}`}
     oncontextmenu={(event) => handleNoteContextMenu(event, entry)}
   >
@@ -1927,7 +2254,11 @@
       type="button"
       class="fm-card-main"
       data-nav-index={navIndex(navId)}
+      draggable="true"
       onclick={() => openEntry(entry, navId)}
+      ondragstart={(event) =>
+        startEntryDrag(event, entry.path, entry.file.name, false)}
+      ondragend={endEntryDrag}
     >
       <span class="fm-card-glyph" aria-hidden="true">
         <NoteIcon icon={entry.meta.icon} filePath={entry.file.name} />
@@ -1970,6 +2301,7 @@
     class={`fm-card fm-note-card${entry.color === null ? "" : ` fm-color-${entry.color}`}`}
     class:selected={isSelected(navId)}
     class:active={activeFilePath === entry.path}
+    class:dragging={treeDrag.entry?.path === entry.path}
     aria-label={`Note ${entry.title}`}
     oncontextmenu={(event) => handleNoteContextMenu(event, entry)}
   >
@@ -1977,7 +2309,11 @@
       type="button"
       class="fm-note-main"
       data-nav-index={navIndex(navId)}
+      draggable="true"
       onclick={() => openEntry(entry, navId)}
+      ondragstart={(event) =>
+        startEntryDrag(event, entry.path, entry.file.name, false)}
+      ondragend={endEntryDrag}
     >
       <span class="fm-note-top">
         <span class="fm-note-glyph" aria-hidden="true">
