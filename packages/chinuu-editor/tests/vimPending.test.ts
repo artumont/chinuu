@@ -14,7 +14,9 @@ function fakeView(vim: unknown): EditorView {
 void test("normal-mode g prefix lists g motions and chinuu tab bindings", () => {
   const options = vimPendingOptions("g", "normal");
   assert.ok(options.some((entry) => entry.key === "g"));
-  assert.ok(options.some((entry) => entry.key === "t" && entry.command === "Next tab"));
+  assert.ok(
+    options.some((entry) => entry.key === "t" && entry.command === "Next tab"),
+  );
   assert.ok(options.some((entry) => entry.key === "T"));
   assert.ok(options.some((entry) => entry.key === "i"));
 });

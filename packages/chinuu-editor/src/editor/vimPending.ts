@@ -181,11 +181,13 @@ const CHAR_PREFIX_OPTIONS: Record<string, PendingKeyOption[]> = {
     ),
   ],
   '"': [
-    option("<register>", "Use register", "Choose a register for the next command"),
+    option(
+      "<register>",
+      "Use register",
+      "Choose a register for the next command",
+    ),
   ],
-  "@": [
-    option("<register>", "Replay macro", "Run a recorded macro register"),
-  ],
+  "@": [option("<register>", "Replay macro", "Run a recorded macro register")],
   q: [option("<register>", "Record macro", "Record keys into a register")],
 };
 
@@ -316,7 +318,11 @@ const OPERATOR_MOTIONS: readonly {
     target: "previous find",
     description: "repeat the last find backward",
   },
-  { key: "f", target: "find character", description: "find a character forward" },
+  {
+    key: "f",
+    target: "find character",
+    description: "find a character forward",
+  },
   {
     key: "F",
     target: "find character backward",
@@ -350,7 +356,11 @@ const OPERATOR_MOTIONS: readonly {
   },
   { key: "g", target: "g motion", description: "wait for a g-prefixed motion" },
   { key: "[", target: "bracket motion", description: "move to a symbol back" },
-  { key: "]", target: "bracket motion", description: "move to a symbol forward" },
+  {
+    key: "]",
+    target: "bracket motion",
+    description: "move to a symbol forward",
+  },
 ];
 
 function operatorOptions(operator: OperatorSpec): PendingKeyOption[] {
@@ -403,7 +413,9 @@ function basePrefixOptions(
   return [];
 }
 
-function operatorForState(inputState: vimState["inputState"]): OperatorSpec | null {
+function operatorForState(
+  inputState: vimState["inputState"],
+): OperatorSpec | null {
   const name = inputState.operator;
   if (!name) return null;
   const shortcut = inputState.operatorShortcut;

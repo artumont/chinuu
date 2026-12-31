@@ -132,7 +132,10 @@ export const initEditor = (
   });
 
   let detachVimBridge = attachVimBridge(view, options.vimModeCallback);
-  const vimPendingBridge = attachVimPendingBridge(view, options.vimPendingCallback);
+  const vimPendingBridge = attachVimPendingBridge(
+    view,
+    options.vimPendingCallback,
+  );
   const detachTabNavigation = attachTabNavigation(view, options);
   const detachVimClipboard = options.clipboard
     ? attachVimClipboard(options.clipboard)
