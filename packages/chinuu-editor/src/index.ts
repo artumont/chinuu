@@ -8,6 +8,11 @@
 export { initEditor } from "./editor/initEditor.ts";
 export type { EditorHandle } from "./editor/initEditor.ts";
 export type { ClipboardAdapter, EditorOptions } from "./editor/options.ts";
+export type {
+  EditorPendingKeys,
+  PendingKeyOption,
+  VimPendingMode,
+} from "./editor/vimPending.ts";
 
 export { builtinFeatures, defaultFeatures } from "./features/index.ts";
 export {

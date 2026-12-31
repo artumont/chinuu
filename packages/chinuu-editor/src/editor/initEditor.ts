@@ -37,6 +37,7 @@ import type { EditorOptions } from "./options.ts";
 import { attachTabNavigation } from "./tabNavigation.ts";
 import { attachVimBridge } from "./vimBridge.ts";
 import { attachVimClipboard } from "./vimClipboard.ts";
+import { attachVimPendingBridge } from "./vimPendingBridge.ts";
 
 export interface EditorHandle {
   /** Underlying CM6 view, for widgets and file wiring. */
@@ -131,6 +132,7 @@ export const initEditor = (
   });
 
   let detachVimBridge = attachVimBridge(view, options.vimModeCallback);
+  const vimPendingBridge = attachVimPendingBridge(view, options.vimPendingCallback);
   const detachTabNavigation = attachTabNavigation(view, options);
   const detachVimClipboard = options.clipboard
     ? attachVimClipboard(options.clipboard)
@@ -205,6 +207,7 @@ export const initEditor = (
       detachVimBridge();
       view.setState(state);
       detachVimBridge = attachVimBridge(view, options.vimModeCallback);
+      vimPendingBridge.refresh();
       applyModeClass(view, currentMode);
       view.dispatch({
         effects: [
@@ -227,6 +230,7 @@ export const initEditor = (
       // Detach first: the handler closes over the caller's callback, and leaving it
       // attached would keep calling into a view that is being torn down.
       detachVimClipboard();
+      vimPendingBridge.detach();
       detachTabNavigation();
       detachVimBridge();
       view.destroy();

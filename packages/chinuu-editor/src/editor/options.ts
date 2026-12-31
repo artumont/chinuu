@@ -14,6 +14,7 @@ import type {
 } from "../features/wikiLinks.ts";
 import type { MenuSection } from "../menu/types.ts";
 import type { ChinuuTheme } from "../theme/index.ts";
+import type { EditorPendingKeys } from "./vimPending.ts";
 
 export interface ClipboardAdapter {
   readText(): Promise<string>;
@@ -75,6 +76,11 @@ export interface EditorOptions {
   readonly onExPrompt?: () => void;
   /** Called for every CodeMirror update; the app uses it for per-tab dirty state. */
   readonly onUpdate?: (update: ViewUpdate) => void;
+  /**
+   * Called when Vim is waiting for the next key of a normal/visual sequence.
+   * Receives null when the pending input clears.
+   */
+  readonly vimPendingCallback?: (pending: EditorPendingKeys | null) => void;
   /** Vim normal-mode `gt`: switch to the next editor tab. */
   readonly onNextTab?: () => void;
   /** Vim normal-mode `gT`: switch to the previous editor tab. */

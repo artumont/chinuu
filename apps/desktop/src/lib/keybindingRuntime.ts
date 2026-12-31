@@ -1,5 +1,6 @@
 import {
   executeCommand,
+  getCommand,
   nextMatch,
   resolveKeybindings,
   type KeybindingDefinition,
@@ -16,6 +17,11 @@ import {
   userConfig,
   type ConfigScope,
 } from "./config.svelte.ts";
+import {
+  buildKeybindingOptions,
+  formatPendingPrefix,
+  type WhichKeyOption,
+} from "./keybindingOverlay";
 
 /** Built-in bindings keyed by the app command id that each binding runs. */
 export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
@@ -140,6 +146,19 @@ export function isKeybindingEngineSuspended(): boolean {
   return suspendCount > 0;
 }
 
+export interface PendingKeybindingState {
+  /** Normalized chords already entered. */
+  sequence: KeySequence;
+  /** Human-readable formatting of `sequence`. */
+  prefix: string;
+  /** Binding that completes the sequence but is waiting for a longer match. */
+  complete: ParsedKeybinding | null;
+  scope: KeyScope;
+  mode: KeyMode;
+  /** Bindings reachable by pressing one more key in the active scope/mode. */
+  options: WhichKeyOption[];
+}
+
 export interface KeybindingRuntimeCallbacks {
   /** True while a modal surface owns the keyboard (palette, context menu). */
   isBlocked: () => boolean;
@@ -151,8 +170,8 @@ export interface KeybindingRuntimeCallbacks {
   getScope: () => KeyScope;
   /** True while a settings capture widget wants the event stream. */
   isCapturing: () => boolean;
-  /** Called with true when a chord sequence becomes pending, false when cleared. */
-  onPendingChange: (pending: boolean) => void;
+  /** Called with the pending state when a chord becomes pending, null when cleared. */
+  onPendingChange: (pending: PendingKeybindingState | null) => void;
   /** Called when a bound command throws. */
   onError: (error: unknown) => void;
 }
@@ -211,7 +230,7 @@ export function installKeybindingRuntime(
     pendingSequence = [];
     pendingComplete = null;
     clearTimer();
-    if (hadPending) callbacks.onPendingChange(false);
+    if (hadPending) callbacks.onPendingChange(null);
   }
 
   async function runBinding(binding: ParsedKeybinding): Promise<void> {
@@ -231,17 +250,35 @@ export function installKeybindingRuntime(
     sequence: KeySequence,
     complete: ParsedKeybinding | undefined,
     timeoutMs: number,
+    resolution: KeybindingResolution,
+    scope: KeyScope,
+    mode: KeyMode,
+    inTextInput: boolean,
   ): void {
     clearTimer();
     pendingSequence = sequence;
     pendingComplete = complete ?? null;
-    callbacks.onPendingChange(true);
+    callbacks.onPendingChange({
+      sequence,
+      prefix: formatPendingPrefix(sequence, config.keybindings.leader),
+      complete: pendingComplete,
+      scope,
+      mode,
+      options: buildKeybindingOptions(
+        resolution,
+        sequence,
+        scope,
+        mode,
+        inTextInput,
+        (id) => getCommand(id),
+      ),
+    });
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
       const completeBinding = pendingComplete;
       pendingSequence = [];
       pendingComplete = null;
-      callbacks.onPendingChange(false);
+      callbacks.onPendingChange(null);
       if (completeBinding !== null) {
         void runBinding(completeBinding);
       }
@@ -262,13 +299,15 @@ export function installKeybindingRuntime(
     if (MODIFIER_ONLY_KEYS.has(event.key)) return;
 
     const resolution = resolveCurrentKeybindings();
+    const scope = callbacks.getScope();
+    const mode = callbacks.getEditorMode();
     const inTextInput = callbacks.isTextEntry(event.target);
     const result = nextMatch(
       resolution.bindings,
       pendingSequence,
       event,
-      callbacks.getScope(),
-      callbacks.getEditorMode(),
+      scope,
+      mode,
       { inTextInput },
     );
 
@@ -287,7 +326,15 @@ export function installKeybindingRuntime(
 
     const timeoutMs =
       result.complete?.timeoutMs ?? config.keybindings.timeoutMs;
-    schedulePending(result.sequence, result.complete, timeoutMs);
+    schedulePending(
+      result.sequence,
+      result.complete,
+      timeoutMs,
+      resolution,
+      scope,
+      mode,
+      inTextInput,
+    );
   }
 
   function handleBlur(): void {
