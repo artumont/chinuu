@@ -38,9 +38,9 @@ pub enum ChinuuFileIoError {
     FailedPathConversion(String),
 
     /// A folder would be moved into itself or one of its descendants.
-    #[error("cannot move `{}` into `{}`", .source.display(), .destination.display())]
+    #[error("cannot move `{}` into `{}`", .source_path.display(), .destination.display())]
     InvalidMove {
-        source: PathBuf,
+        source_path: PathBuf,
         destination: PathBuf,
     },
 

@@ -97,14 +97,14 @@ pub fn move_folder(
     }
     if dest_dir == folder.path || dest_dir.starts_with(&folder.path) {
         return Err(ChinuuFileIoError::InvalidMove {
-            source: folder.path.clone(),
+            source_path: folder.path.clone(),
             destination: dest_dir,
         });
     }
     let dest = destination_path(&folder.path, &dest_dir)?;
     if dest == folder.path {
         return Err(ChinuuFileIoError::InvalidMove {
-            source: folder.path.clone(),
+            source_path: folder.path.clone(),
             destination: dest,
         });
     }
