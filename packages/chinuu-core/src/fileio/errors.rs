@@ -39,7 +39,10 @@ pub enum ChinuuFileIoError {
 
     /// A folder would be moved into itself or one of its descendants.
     #[error("cannot move `{}` into `{}`", .source.display(), .destination.display())]
-    InvalidMove { source: PathBuf, destination: PathBuf },
+    InvalidMove {
+        source: PathBuf,
+        destination: PathBuf,
+    },
 
     /// A node id was not found.
     #[error("node id does not exist: {0}")]

@@ -806,7 +806,10 @@ mod tests {
         let moved = move_folder(path_string(&folder), path_string(&dest_dir)).unwrap();
 
         assert!(!folder.exists());
-        assert_eq!(moved.path, fs::canonicalize(dest_dir.join("notes")).unwrap());
+        assert_eq!(
+            moved.path,
+            fs::canonicalize(dest_dir.join("notes")).unwrap()
+        );
         assert_eq!(
             fs::read_to_string(moved.path.join("note.md")).unwrap(),
             "hello"

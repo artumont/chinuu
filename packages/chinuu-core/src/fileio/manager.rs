@@ -85,10 +85,13 @@ pub fn move_file(file: &File, dest_dir: impl AsRef<Path>) -> Result<File, Chinuu
     }
 }
 
-pub fn move_folder(folder: &Folder, dest_dir: impl AsRef<Path>) -> Result<Folder, ChinuuFileIoError> {
+pub fn move_folder(
+    folder: &Folder,
+    dest_dir: impl AsRef<Path>,
+) -> Result<Folder, ChinuuFileIoError> {
     let dest_dir_path = dest_dir.as_ref();
-    let dest_dir = fs::canonicalize(dest_dir_path)
-        .map_err(|err| ChinuuFileIoError::io(dest_dir_path, err))?;
+    let dest_dir =
+        fs::canonicalize(dest_dir_path).map_err(|err| ChinuuFileIoError::io(dest_dir_path, err))?;
     if !dest_dir.is_dir() {
         return Err(ChinuuFileIoError::NotADirectory(dest_dir));
     }
@@ -484,20 +487,11 @@ mod tests {
         let folder = new_folder(&folder_path).unwrap();
 
         let self_err = move_folder(&folder, &folder_path).unwrap_err();
-        assert!(matches!(
-            self_err,
-            ChinuuFileIoError::InvalidMove { .. }
-        ));
+        assert!(matches!(self_err, ChinuuFileIoError::InvalidMove { .. }));
         let child_err = move_folder(&folder, &child_path).unwrap_err();
-        assert!(matches!(
-            child_err,
-            ChinuuFileIoError::InvalidMove { .. }
-        ));
+        assert!(matches!(child_err, ChinuuFileIoError::InvalidMove { .. }));
         let parent_err = move_folder(&folder, &root).unwrap_err();
-        assert!(matches!(
-            parent_err,
-            ChinuuFileIoError::InvalidMove { .. }
-        ));
+        assert!(matches!(parent_err, ChinuuFileIoError::InvalidMove { .. }));
         assert!(folder.path.exists());
     }
 
