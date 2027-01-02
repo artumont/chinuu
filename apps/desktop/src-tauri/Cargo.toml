@@ -1,0 +1,28 @@
+[package]
+name = "chinuu"
+version.workspace = true
+description = "A documentation management suite"
+authors = ["you"]
+edition.workspace = true
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "chinuu_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chinuu-core = { path = "../../../packages/core" }
+chinuu-agents = { path = "../../../packages/agents" }
+chinuu-analysis = { path = "../../../packages/analysis" }
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
