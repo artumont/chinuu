@@ -1,0 +1,12 @@
+{
+  "name": "chinuu-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @chinuu/desktop dev",
+    "build": "pnpm --filter @chinuu/desktop build",
+    "tauri": "pnpm --filter @chinuu/desktop tauri",
+    "check": "pnpm -r --if-present check",
+    "check:rust": "cargo check --workspace"
+  }
+}
